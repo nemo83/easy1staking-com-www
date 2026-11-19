@@ -85,10 +85,22 @@ const report={runnerSha256:sha(fs.readFileSync(__filename)),fixtureSha256:sha(fs
 report.chunkIdentitySelfTest=chunkSelfTest;
 for(const name of ["controller","wallet-session","coordination","recovery-verifier","builder","guard","crypto","chain-context","wallet-codec","source-cbor","blockfrost-reader","provider-json","cbor","types","messages","submit-reply"]){const file=path.join(app,"src/lib/site/delegation",name+".ts");report.source[name]=fs.existsSync(file)?sha(fs.readFileSync(file)):null;}
 report.source.DelegatePanel=(file=>fs.existsSync(file)?sha(fs.readFileSync(file)):null)(path.join(app,"src/components/site/DelegatePanel.tsx"));
+for(const input of ["src/components/site/WalletPicker.tsx","src/components/site/SiteNav.tsx","src/components/site/EditorialPages.module.css","src/app/pool/page.tsx","src/app/page.tsx"]){const file=path.join(app,input);report.source[input]=fs.existsSync(file)?sha(fs.readFileSync(file)):null;}
 // A crash outside the case loop still terminates owned children and leaves a partial report.
 function crash(kind,error){if(report.crashed)return;report.crashed={kind,failure:failureText(error)};for(const pid of descendants(process.pid))try{process.kill(pid,"SIGKILL");}catch{}try{fs.writeFileSync(path.join(output,"report.json"),JSON.stringify(report,null,2));}catch{}process.exit(1);}
 process.on("unhandledRejection",error=>crash("unhandledRejection",error));process.on("uncaughtException",error=>crash("uncaughtException",error));
 report.lock=sha(fs.readFileSync(path.join(app,"package-lock.json")));report.dependencies=Object.fromEntries(["@evolution-sdk/evolution/TransactionBody","@evolution-sdk/evolution/Certificate","@noble/hashes/blake2.js"].map(name=>[name,sha(fs.readFileSync(require.resolve(name)))]));
+async function pickWallet(target,keyboard=false){
+ const entry=target.getByRole("button",{name:/^(Connect wallet|Change wallet)$/});
+ await entry.waitFor();assert.equal(await entry.count(),1,"STRICT_PICKER_SINGLE_ENTRY");await entry.click();
+ const dialog=target.getByRole("dialog",{name:"Choose a wallet",exact:true});await dialog.waitFor();const select=dialog.locator('[data-wallet-id="synthetic"]');assert.equal(await select.count(),1,"STRICT_PICKER_SYNTHETIC_ROW");
+ if(keyboard){await select.focus();assert.equal(await select.evaluate(e=>document.activeElement===e),true,"KEYBOARD_CONNECT_FOCUS");await target.keyboard.press("Enter");}else await select.click();
+}
+async function saveIdentity(page){await page.evaluate(()=>{
+ const find=()=>{let f=Object.entries(document.getElementById('delegate')).find(([k])=>k.startsWith('__reactFiber$'))?.[1];for(;f;f=f.return)for(let h=f.memoizedState;h&&typeof h==='object'&&'next' in h;h=h.next){const c=h.memoizedState?.current;if(c?.getView&&c?.approve)return c;}return null;};
+ const c=find();window.syntheticIdentity={document:document,controller:c,review:c?.getView().review,token:crypto.randomUUID()};window.syntheticIdentityRead=()=>{const current=find(),saved=window.syntheticIdentity;return {document:!!saved&&saved.document===document,controller:!!saved?.controller&&current===saved.controller,review:!!saved?.review&&current?.getView().review===saved.review,phase:current?.getView().phase,token:saved?.token??null};};
+ });}
+async function assertIdentity(page,record){const reading=await page.evaluate(()=>window.syntheticIdentityRead?.()??{document:false,controller:false,review:false,phase:null,token:null});(record.identityReadings??=[]).push(reading);assert.equal(reading.document,true,"DOCUMENT_LIFETIME_RETAINED");assert(reading.controller&&reading.review&&reading.phase==='review',"CONTROLLER_REVIEW_RETAINED");}
 async function main(){
  const port=await freePort(),origin="http://127.0.0.1:"+port,env={PATH:path.dirname(process.execPath)+":/usr/bin:/bin",HOME:output,TMPDIR:output,NEXT_TELEMETRY_DISABLED:"1",NODE_OPTIONS:"--require="+options.preload};
  let server,browser,serverChildren=[],failure;const pending=[];report.port=port;
@@ -160,8 +172,8 @@ async function main(){
    if(name==="pool-ineligible")s.routes.set("/pools/retiring",[{pool_id:chain.poolId,epoch:666}]);
    // One input below fee plus minimum change, identical in the wallet CBOR and the provider rows.
    if(name==="insufficient-funds"){const amount=[{unit:"lovelace",quantity:fixture.insufficientFundsLovelace}];s.routes.get("/addresses/"+address+"/utxos")[0].amount=amount;s.routes.get(`/txs/${chain.fundingId}/utxos`).outputs[0].amount=clone(amount);}
-   const pageOrigin=name==="approved-origin"?"https://easy1staking.com":name==="preview-origin"?"https://preview.easy1staking.com":origin;
-   const context=await browser.newContext({viewport:{width:360,height:800},serviceWorkers:"block"});let page,primary,closing=false,onResponse;try{
+   const pageOrigin=["approved-origin","hint-approved"].includes(name)?"https://easy1staking.com":["preview-origin","hint-preview"].includes(name)?"https://preview.easy1staking.com":origin;
+   const context=await browser.newContext({viewport:{width:name==="hint-desktop"?1440:360,height:800},hasTouch:name.startsWith("hint-")&&name!=="hint-desktop",serviceWorkers:"block"});let page,primary,closing=false,onResponse;try{
     // Page-side 360 px layout samples arrive here from every page of the context, across navigations and reloads.
     await context.exposeFunction("syntheticLayout",sample=>{record.layout.samples.push(sample);});
     await context.exposeFunction("syntheticSign",unsigned=>{
@@ -174,7 +186,7 @@ async function main(){
      if(name==="invalid-signature")witness=witness.slice(0,-2)+(witness.endsWith("00")?"01":"00");
      record.signatures.push({bodyHex:expectedBody,txId:expectedId,unsigned,fee:golden.fee,deposit:golden.deposit,witness,signedHex:"84"+expectedBody+witness+"f5f6"});return witness;
     });
-    await context.addInitScript(({baseTime,chain,mode,delay})=>{
+    await context.addInitScript(({baseTime,chain,mode,delay,pendingRecord})=>{
      const NativeDate=Date,realStart=NativeDate.now();class ObservedDate extends NativeDate{constructor(...args){if(args.length)super(...args);else super(baseTime+NativeDate.now()-realStart+(window.synthetic?.clockDeltaMs||0));}static now(){return baseTime+NativeDate.now()-realStart+(window.synthetic?.clockDeltaMs||0);}}window.Date=ObservedDate;
      const state=window.synthetic={realStart,submitDispatches:0,enableCalls:0,signCalls:0,replyAt:null,signAt:null,mode,release:null,tripwires:[],postReadIndex:0,clockDeltaMs:0,network:mode==="wrong-network"?0:1,address:mode==="unsupported-account"?"61"+"aa".repeat(28):chain.addressHex,utxo:"82825820"+chain.fundingId+"00825839"+chain.addressHex+(mode==="insufficient-funds"?"1a0007a120":"1a05f5e100")};
      const nativeGet=Storage.prototype.getItem,nativeSet=Storage.prototype.setItem,nativeRemove=Storage.prototype.removeItem;let submittingReads=0;
@@ -216,7 +228,17 @@ async function main(){
      let throwingWallet=false;try{throwingWallet=nativeGet.call(sessionStorage,"synthetic:throwingWallet")==="1";}catch{}
      state.throwingWalletCalls=0;const refuse=()=>{state.throwingWalletCalls++;throw Error("FORBIDDEN_WALLET_AFTER_RELOAD");};
      // retry-refresh-hold: once the harness sets holdEnable, the next enable() call waits for releaseEnable (browser test input).
-     window.cardano=mode==="no-wallet"?{}:throwingWallet?{synthetic:{enable:refuse,isEnabled:refuse,getNetworkId:refuse,getChangeAddress:refuse,getRewardAddresses:refuse,getUtxos:refuse,signTx:refuse,signData:refuse,submitTx:refuse}}:{synthetic:{enable:async()=>{state.enableCalls++;if(mode==="connect-denied")throw {code:-3,info:"SYNTHETIC_PRIVATE_CANARY"};if(mode==="retry-refresh-hold"&&state.holdEnable)await new Promise(r=>{state.releaseEnable=r;});return read(api);}}};
+     window.cardano=(["no-wallet","hint-mobile","hint-desktop","hint-approved","hint-preview","picker-delayed"].includes(mode))?{}:throwingWallet?{synthetic:{enable:refuse,isEnabled:refuse,getNetworkId:refuse,getChangeAddress:refuse,getRewardAddresses:refuse,getUtxos:refuse,signTx:refuse,signData:refuse,submitTx:refuse}}:{synthetic:{enable:async()=>{state.enableCalls++;if(mode==="connect-denied")throw {code:-3,info:"SYNTHETIC_PRIVATE_CANARY"};if(mode==="retry-refresh-hold"&&state.holdEnable)await new Promise(r=>{state.releaseEnable=r;});return read(api);}}};
+     if(mode==="pending-entry")nativeSet.call(localStorage,"easy1staking:delegation-recovery",JSON.stringify(pendingRecord));
+     state.metadataReads=0;state.isEnabledReads=0;
+     const hostile=()=>{state.metadataReads++;throw Error("METADATA_READ");};
+     if(["picker-keyboard","picker-delayed"].includes(mode)){
+      state.extraProvider=()=>{state.extraEnables=(state.extraEnables||0)+1;return Promise.reject(Error("UNSELECTED_PROVIDER"));};
+      const other={enable:state.extraProvider};Object.defineProperties(other,{name:{get:hostile},icon:{get:hostile},isEnabled:{get(){state.isEnabledReads++;throw Error("IS_ENABLED_READ");}}});
+      state.otherProvider=other;
+      if(mode==="picker-keyboard"){window.cardano.eternl=other;window.cardano.strangewallet=other;window.cardano["bad.id"]={enable:state.extraProvider};window.cardano.unsupported={enable:42};Object.defineProperty(window.cardano,"badEnable",{enumerable:true,get(){return {get enable(){throw Error("ENABLE_GETTER");}};}});Object.defineProperty(window.cardano,"broken",{enumerable:true,get(){throw Error("ENTRY_GETTER");}});}
+     }
+     if(mode==="hint-mobile"){window.cardano.unsupported={enable:42};Object.defineProperty(window.cardano,"broken",{enumerable:true,get(){throw Error("UNUSABLE_PROVIDER");}});}
      state.controls=[];
      for(const probe of [()=>window.fetch('https://invalid.example'),()=>new XMLHttpRequest(),()=>new WebSocket('wss://invalid.example'),()=>new EventSource('https://invalid.example'),()=>navigator.sendBeacon('https://invalid.example'),()=>api.signData(),()=>api.submitTx(),()=>navigator.storage.persist(),()=>window.gtag()]){try{probe();}catch{}state.controls.push(state.tripwires.pop());}
      // 360 px layout sampler (browser test input only). A MutationObserver on the document records the status-line text and the rendered phase on every batch.
@@ -246,7 +268,7 @@ async function main(){
      // Styles can apply with no further mutation: a frame watch probes the first styled state once.
      const watch=()=>{if(framed)return;try{if(styled()){framed=true;sample(true);return;}}catch{}requestAnimationFrame(watch);};requestAnimationFrame(watch);
      new MutationObserver(()=>{state.layoutBatches++;sample(false);}).observe(document,{subtree:true,childList:true,characterData:true,attributes:true});
-    },{baseTime,chain,mode:name,delay:fixture.postReplyReadDelayMs});
+    },{baseTime,chain,mode:name,delay:fixture.postReplyReadDelayMs,pendingRecord:fixture.otherTabRecord});
     await context.route("**/*",async route=>{
      const request=route.request(),u=new URL(request.url());if(u.origin===pageOrigin&&request.method()==="GET"){
       if(pageOrigin===origin)return route.continue();const local=await fetch(origin+u.pathname+u.search);return route.fulfill({status:local.status,headers:Object.fromEntries([...local.headers].filter(([k])=>!["content-encoding","content-length","transfer-encoding"].includes(k))),body:Buffer.from(await local.arrayBuffer())});
@@ -368,11 +390,67 @@ async function main(){
     const stopCopy=async()=>{const expect=fixture.stopCopies[name];if(!expect)return;await page.waitForTimeout(500);const text=await statusLine(),v=await currentView(),storedRecord=await page.evaluate(()=>localStorage.getItem("easy1staking:delegation-recovery")).catch(()=>"UNREADABLE");record.stop={text,phase:v.phase,failureReason:v.failureReason,storedRecord};assert.equal(text,expect.text,"STOP_COPY");assert.equal(v.failureReason,expect.reason,"STOP_REASON");};
     // Each served-chunk read is handled when created and settled in this case's finally: a mismatch or failed read while active disqualifies the case; one cut off by teardown is counted.
     onResponse=response=>{const u=new URL(response.url());if(u.pathname.startsWith("/_next/static/")&&u.pathname.endsWith(".js")){const read=response.body().then(bytes=>{try{const c=chunkCheck(u.pathname,bytes,path.join(app,".next","static"));if(c.actual!==undefined)report.chunks.push({path:u.pathname,sha256:c.actual,bytes:bytes.length});if(c.failure)record.chunkIdentityFailures.push(c.failure);}catch(error){record.chunkIdentityFailures.push({kind:"identity-error",path:u.pathname,failure:failureText(error)});}},error=>{if(closing)record.chunkReadsAbandonedAtClose++;else{record.chunkReadErrors.push(failureText(error));record.chunkIdentityFailures.push({kind:"read-error",path:u.pathname,failure:failureText(error)});}});read.catch(()=>{});caseReads.push(read);pending.push(read);}};page.on("response",onResponse);
-    await page.goto(pageOrigin+"/pool?uri=https%3A%2F%2Finvalid.example");await page.locator('#delegate [role="status"]').waitFor();
-    await page.getByLabel("Wallet",{exact:true}).waitFor();assert.equal(await page.evaluate(()=>window.synthetic.enableCalls),0,"NO_AUTO_ENABLE");assert.equal(await page.evaluate(()=>window.synthetic.control),"beacon","TRIPWIRE_RESPONDS");assert.deepEqual(await page.evaluate(()=>window.synthetic.controls),['unexpected-fetch','xhr','socket','events','beacon','signData','wallet-submit','persist-prompt','analytics'],'ALL_TRIPWIRES_RESPOND');
+    await page.goto(pageOrigin+"/pool?uri=https%3A%2F%2Finvalid.example");await page.locator('#delegate [role="status"]').waitFor();await page.waitForFunction(()=>document.querySelector('#delegate [role="status"]')?.textContent!=="Preparing wallet controls…");
+    if(["unified-entry","picker-keyboard","picker-delayed","hint-mobile","hint-desktop","hint-provider","hint-approved","hint-preview","review-navigation","pending-entry","picker-pending-storage","picker-pending-select","review-content"].includes(name)){
+     const noEffects=async()=>{const e=await page.evaluate(()=>({sign:window.synthetic.signCalls,dispatch:window.synthetic.submitDispatches}));assert.deepEqual(e,{sign:0,dispatch:0},"BROWSE_ZERO_TRANSACTION_EFFECTS");assert.equal(record.posts.length,0,"BROWSE_ZERO_POST");assert(await page.locator("#delegate .btn-primary:visible").count()<=1,"ONE_PRIMARY_ACTION");};
+     const opener=page.getByRole("button",{name:"Connect wallet",exact:true}),modal=page.getByRole("dialog",{name:"Choose a wallet",exact:true});
+     if(name==="pending-entry"){
+      assert.equal(await opener.count(),0,"RECOVERY_ENTRY_EXCLUSIVITY");assert.equal(await page.getByRole("button",{name:"Delegate to EASY1",exact:true}).count(),0,"RECOVERY_NO_DELEGATE");
+      const v=await currentView();assert.equal(v.txId,fixture.otherTabRecord.txId,"RECOVERY_ACTIVE_ID");assert.equal(v.recovery.status,"pending","RECOVERY_STATE");assert(await page.getByRole("button",{name:"Check status",exact:true}).isVisible(),"RECOVERY_STATUS_ACCESSIBLE");
+      await saveIdentity(page);await page.locator('header .nav-pool a.stake-nav').click();const retained=await page.evaluate(()=>window.syntheticIdentityRead());record.pendingIdentity=retained;assert(retained.document&&retained.controller,"PENDING_CONTROLLER_RETAINED");assert.equal((await currentView()).txId,fixture.otherTabRecord.txId,"PENDING_NAV_ACTIVE_ID");
+     }else{
+      assert.equal(await opener.count(),1,"UNIFIED_CONNECT_PRIMARY_PRESENT");
+      if(name==="unified-entry"){
+       const initial=await fetch(origin+"/pool").then(r=>r.text());assert.equal((initial.match(/<h1(?:\s|>)/g)||[]).length,1,"ONE_SSR_H1");
+       assert.equal(await page.locator('#delegate h1').count(),1,"UNIFIED_HEADING");assert.equal(await page.locator('#delegate .pool-data').count(),1,"UNIFIED_FACTS");assert.equal(await page.locator('#delegate [data-wallet-card]').count(),1,"UNIFIED_CARD");
+       assert.equal(await page.locator('header .nav-pool a.stake-nav').getAttribute('href'),'/pool#delegate',"HEADER_ENTRY_TARGET");await page.screenshot({path:path.join(output,"disconnected-360.png"),fullPage:true});
+       const order=await page.evaluate(()=>{const r=document.getElementById('delegate'),a=r.querySelector('[data-wallet-card]'),f=r.querySelector('.pool-data');return {action:a.getBoundingClientRect().top,facts:f.getBoundingClientRect().top,story:!!(r.compareDocumentPosition(document.getElementById('pool-identity-title'))&Node.DOCUMENT_POSITION_FOLLOWING)};});assert(order.action<order.facts&&order.story,"MOBILE_ACTION_BEFORE_FACTS_STORY");
+       await page.setViewportSize({width:1440,height:1000});const grid=await page.locator('#delegate').evaluate(r=>{const a=r.querySelector('[data-wallet-card]').getBoundingClientRect(),f=r.querySelector('.pool-data').getBoundingClientRect();return a.left>f.left&&a.width>250&&f.width>250;});assert(grid,"DESKTOP_TWO_COLUMNS");await page.screenshot({path:path.join(output,"disconnected-1440.png"),fullPage:true});
+       await page.goto(origin+'/');assert.equal(await page.locator('a.pool-action').getAttribute('href'),'/pool#delegate',"HOME_ENTRY_TARGET");await page.locator('a.pool-action').click();await opener.waitFor();assert.equal(new URL(page.url()).hash,'#delegate',"INITIAL_FRAGMENT_ARRIVAL");assert.equal(await page.locator('#delegate').evaluate(e=>e.getBoundingClientRect().top<innerHeight),true,"INITIAL_FRAGMENT_VISIBLE");
+      }else if(name.startsWith("hint-")){
+       const hint=page.locator('[data-wallet-hint]');assert.equal(await hint.count(),0,"HINT_NOT_IMMEDIATE");await page.waitForTimeout(4500);
+       const positive=name!=="hint-desktop"&&name!=="hint-provider";assert.equal(await hint.count(),positive?1:0,"HINT_CONDITIONAL_VISIBILITY");
+       if(positive){const href=await hint.locator('a').count()?await hint.locator('a').getAttribute('href'):null;assert.equal(href,pageOrigin===origin?null:'web+cardano://browse/v1?uri='+encodeURIComponent(pageOrigin+'/pool'),"HINT_APPROVED_ORIGIN_ONLY");await page.evaluate(()=>{window.cardano.late={enable:()=>{throw Error('NO_AUTO_ENABLE');}};});await page.waitForTimeout(2200);assert.equal(await hint.count(),0,"LATE_PROVIDER_HIDES_HINT");}
+      }else if(name.startsWith("picker-")){
+       await opener.click();await modal.waitFor();assert.equal(await modal.evaluate(e=>e.open&&e.matches(':modal')),true,"NATIVE_MODAL_OPEN");assert.equal(await page.evaluate(()=>window.synthetic.enableCalls),0,"PICKER_LISTING_ZERO_ENABLE");
+       if(name==="picker-keyboard"){
+        assert.equal(await page.evaluate(()=>window.synthetic.metadataReads),0,"PICKER_UNREAD_METADATA");
+        const names=await modal.locator('[data-wallet-id]').evaluateAll(es=>es.map(e=>e.getAttribute('data-wallet-id')).sort());assert.deepEqual(names,['eternl','strangewallet','synthetic'],"PICKER_ALL_USABLE_PROVIDERS");assert.equal(await modal.locator('img').count(),0,"PICKER_NO_REMOTE_ICONS");await page.screenshot({path:path.join(output,"picker-360.png"),fullPage:true});await page.setViewportSize({width:1440,height:1000});await page.screenshot({path:path.join(output,"picker-1440.png"),fullPage:true});await page.setViewportSize({width:360,height:800});
+        await modal.getByRole('button',{name:'Cancel',exact:true}).focus();await page.keyboard.press('Tab');assert.equal(await modal.evaluate(d=>d.contains(document.activeElement)),true,"PICKER_TAB_CONTAINED");await page.keyboard.press('Shift+Tab');assert.equal(await modal.evaluate(d=>d.contains(document.activeElement)),true,"PICKER_SHIFT_TAB_CONTAINED");
+        await page.keyboard.press('Escape');assert.equal(await modal.count(),0,"PICKER_ESCAPE_CLOSE");assert.equal(await opener.evaluate(e=>document.activeElement===e),true,"PICKER_ESCAPE_RETURN_FOCUS");await opener.click();await page.getByRole('dialog').getByRole('button',{name:'Cancel',exact:true}).click();assert.equal(await modal.count(),0,"PICKER_CANCEL_CLOSE");assert.equal(await opener.evaluate(e=>document.activeElement===e),true,"PICKER_CANCEL_RETURN_FOCUS");
+        await pickWallet(page,true);await page.getByRole('button',{name:'Delegate to EASY1',exact:true}).waitFor();assert.equal(await page.evaluate(()=>window.synthetic.enableCalls),1,"PICKER_SELECT_ONCE");assert.equal(await page.evaluate(()=>window.synthetic.extraEnables||0),0,"UNSELECTED_ZERO_ENABLE");assert.equal(await page.evaluate(()=>window.synthetic.metadataReads),0,"PICKER_UNREAD_METADATA");assert.equal(await page.evaluate(()=>window.synthetic.isEnabledReads),0,"PICKER_UNREAD_ISENABLED");
+       }else if(name==="picker-delayed"){
+        assert.equal(await modal.locator('[data-wallet-id]').count(),0,"DELAYED_EMPTY_FIRST");await modal.getByRole('button',{name:'Cancel',exact:true}).focus();await page.evaluate(()=>{window.cardano.strangewallet=window.synthetic.otherProvider;});await page.waitForTimeout(2200);assert.equal(await modal.locator('[data-wallet-id="strangewallet"]').count(),1,"DELAYED_PROVIDER_DISCOVERED");const row=modal.locator('[data-wallet-id="strangewallet"]');await row.focus();await row.evaluate(e=>{window.synthetic.originalWalletRow=e;});await page.waitForTimeout(2200);assert.equal(await row.evaluate(e=>e===document.activeElement&&e===window.synthetic.originalWalletRow),true,"DELAYED_STABLE_FOCUS");assert.equal(await page.evaluate(()=>window.synthetic.metadataReads),0,"PICKER_UNREAD_METADATA");await modal.getByRole('button',{name:'Cancel',exact:true}).click();
+       }else{
+        if(name==="picker-pending-storage"){const other=await context.newPage();await other.goto(origin+'/pool');await other.locator('#delegate [role="status"]').waitFor();await other.evaluate(r=>localStorage.setItem('easy1staking:delegation-recovery',JSON.stringify(r)),fixture.otherTabRecord);await other.close();await page.waitForTimeout(500);assert.equal(await modal.count(),0,"PENDING_STORAGE_CLOSES_PICKER");}
+        else{await page.evaluate(r=>localStorage.setItem('easy1staking:delegation-recovery',JSON.stringify(r)),fixture.otherTabRecord);await modal.locator('[data-wallet-id="synthetic"]').click();await page.waitForTimeout(300);assert.equal(await page.evaluate(()=>window.synthetic.enableCalls),0,"PICKER_SELECTION_FRESH_RECOVERY");assert.notEqual((await currentView()).phase,'connecting',"PICKER_SELECTION_NO_CONNECTING");}
+        assert.equal((await currentView()).txId,fixture.otherTabRecord.txId,"PICKER_PENDING_ID");assert.equal(await page.evaluate(()=>window.synthetic.enableCalls),0,"PENDING_ZERO_ENABLE");
+       }
+      }else{
+       await pickWallet(page);await page.getByRole('button',{name:'Delegate to EASY1',exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'Delegate to EASY1',exact:true}).count(),1,"READY_DELEGATE_POSITIVE");await page.getByRole('button',{name:'Delegate to EASY1',exact:true}).click();const confirm=page.getByRole('button',{name:'Confirm in wallet',exact:true});await confirm.waitFor();assert.equal(await confirm.count(),1,"REVIEW_CONFIRM_POSITIVE");
+       const review=page.getByRole('region',{name:'Delegation review',exact:true}),note=review.getByText(fixture.publicCopy.recovery,{exact:true});assert.equal(await note.count(),1,"REVIEW_NOTE_ONCE");assert(await review.getByText('Exact fee: '+(BigInt(golden.fee)/1000000n)+'.'+(BigInt(golden.fee)%1000000n).toString().padStart(6,'0')+' ADA',{exact:true}).isVisible(),"REVIEW_EXACT_FEE");assert(await review.getByText('Separate registration deposit:',{exact:false}).isVisible(),"REVIEW_DEPOSIT");assert((await review.locator('code').allTextContents()).includes(chain.poolId),"REVIEW_EASY1_DESTINATION");assert(await review.locator('time').getAttribute('dateTime'),"REVIEW_EXPIRY");assert((await page.locator('#delegate').innerText()).includes('Your voting delegation stays unchanged.'),"REVIEW_VOTING_UNCHANGED");
+       const ordered=await note.evaluate(n=>{const b=[...n.parentElement.querySelectorAll('button')].find(b=>b.textContent==='Confirm in wallet');return !!(n.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING)&&n.getBoundingClientRect().bottom<=b.getBoundingClientRect().top;});assert(ordered,"REVIEW_NOTE_BEFORE_CONFIRM");
+       if(name==="review-content"){await page.screenshot({path:path.join(output,"review-360.png"),fullPage:true});await page.setViewportSize({width:1440,height:1000});await page.screenshot({path:path.join(output,"review-1440.png"),fullPage:true});await page.setViewportSize({width:360,height:800});}
+       if(name==="review-navigation"){
+        await saveIdentity(page);await confirm.focus();
+        for(const width of [1440,360]){await page.setViewportSize({width,height:900});for(const hash of ['', '#delegate','#other']){await page.evaluate(hash=>history.replaceState(history.state,'','/pool'+hash),hash);for(const kind of ['Stake','Pool']){if(width===360)await page.getByRole('button',{name:/^Menu/}).click();const nav=page.getByRole('navigation',{name:width===360?'Mobile navigation':'Main navigation',exact:true}),link=kind==='Stake'?(width===360?nav.getByRole('link',{name:/Stake with EASY1/}):page.locator('header .nav-pool a.stake-nav')):nav.getByRole('link',{name:'Pool',exact:true});assert(await link.isVisible(),"NAVIGATION_LINK_ACTIONABLE");await link.click();assert.equal(new URL(page.url()).hash,hash,"SAME_PATH_URL_UNCHANGED");if(width===360)assert.equal(await page.getByRole('button',{name:/^Menu/}).getAttribute('aria-expanded'),'false',"MOBILE_MENU_CLOSED");await assertIdentity(page,record);}}}
+        await page.setViewportSize({width:1440,height:1000});
+        const focusLink=page.locator('header .nav-pool a.stake-nav');await focusLink.scrollIntoViewIfNeeded();await confirm.focus();
+        // This boundary prevents the browser's mousedown focus transfer only. The link is visible and clicked by Playwright;
+        // native modal inertness is untouched. It isolates the interception's own focus policy from browser focus behavior.
+        await focusLink.evaluate(e=>e.addEventListener('mousedown',event=>event.preventDefault(),{once:true}));assert(await focusLink.isVisible(),"FOCUS_BOUNDARY_ACTIONABLE");await focusLink.click();assert.equal(await confirm.evaluate(e=>document.activeElement===e),true,"SENSITIVE_FOCUS_RETAINED");await assertIdentity(page,record);
+        await page.evaluate(()=>{history.pushState(history.state,'','/pool#other');history.pushState(history.state,'','/pool#delegate');history.back();});await page.waitForTimeout(500);await assertIdentity(page,record);
+        await confirm.focus();
+        const response=page.waitForResponse(r=>r.url().includes('/pool')&&r.request().headers()['rsc']==='1');await page.evaluate(()=>{window.synthetic.clockDeltaMs+=30001;document.dispatchEvent(new Event('visibilitychange'));});const rsc=await response;await rsc.finished();await page.waitForTimeout(500);record.completedRsc={url:rsc.url(),status:rsc.status()};assert.equal(rsc.status(),200,"FACTS_REFRESH_RSC_COMPLETED");await assertIdentity(page,record);assert.equal(await confirm.evaluate(e=>document.activeElement===e),true,"PASSIVE_REFRESH_FOCUS_RETAINED");
+       }
+      }
+     }
+     await noEffects();record.passed=true;console.log('PASS actual /pool '+name);continue;
+    }
+    await page.getByRole("button",{name:"Connect wallet",exact:true}).waitFor();assert.equal(await page.evaluate(()=>window.synthetic.enableCalls),0,"NO_AUTO_ENABLE");assert.equal(await page.evaluate(()=>window.synthetic.control),"beacon","TRIPWIRE_RESPONDS");assert.deepEqual(await page.evaluate(()=>window.synthetic.controls),['unexpected-fetch','xhr','socket','events','beacon','signData','wallet-submit','persist-prompt','analytics'],'ALL_TRIPWIRES_RESPOND');
     // The always-visible mobile boilerplate was removed from the page; public-copy requires its absence.
     if(pageOrigin===origin)assert.equal(await page.locator('a[href^="web+cardano:"]').count(),0,"LOCAL_ORIGIN_NO_HOP");
-    else{await page.locator('a[href^="web+cardano:"]').waitFor();assert.equal(await page.locator('a[href^="web+cardano:"]').getAttribute("href"),"web+cardano://browse/v1?uri="+encodeURIComponent(pageOrigin+"/pool"),"EXACT_APPROVED_ORIGIN_HOP");}
+    else{assert.equal(await page.locator('a[href^="web+cardano:"]').count(),0,"PROVIDER_PRESENT_NO_ORIGIN_HOP");}
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"NO_360PX_OVERFLOW");
     // The page-side probes respond: a planted 400 px element and a planted unbroken 120-character text node in a 100 px block, then all three clear.
     record.layoutSelfTest=await page.evaluate(()=>{const d=document.getElementById("delegate"),probe=window.synthetic.probe,n=x=>({page:x.page,elements:x.elements.length,texts:x.texts.length});
@@ -387,24 +465,25 @@ async function main(){
      return{title:document.title,description:meta('meta[name="description"]'),ogTitle:meta('meta[property="og:title"]'),ogDescription:meta('meta[property="og:description"]'),eyebrow:document.querySelector("#delegate .eyebrow")?.textContent??null,
       found:stale.filter(s=>text.includes(s)),describedBy:[...document.querySelectorAll("[aria-describedby]")].map(e=>e.getAttribute("aria-describedby"))};},fixture.publicCopy.stale);
     if(name==="public-copy")record.publicCopy={pool:await pageCopy()};
-    if(name==="no-wallet"){assert.equal(await page.getByLabel("Wallet",{exact:true}).locator("option").count(),1);assert.equal(record.posts.length,0);record.passed=true;console.log("PASS actual /pool "+name);continue;}
-    await page.getByLabel("Wallet",{exact:true}).selectOption("synthetic");if(name==="registered"){await page.getByLabel("Wallet",{exact:true}).focus();await page.keyboard.press("Tab");assert.equal(await page.getByRole("button",{name:"Connect selected wallet"}).evaluate(e=>document.activeElement===e),true,"KEYBOARD_CONNECT_FOCUS");await page.keyboard.press("Enter");}else await page.getByRole("button",{name:"Connect selected wallet"}).click();if(fixture.connectRefusals[name]){
+    if(name==="no-wallet"){await page.getByRole("button",{name:"Connect wallet",exact:true}).click();assert.equal(await page.getByRole("dialog",{name:"Choose a wallet",exact:true}).locator("[data-wallet-id]").count(),0);assert.equal(record.posts.length,0);record.passed=true;console.log("PASS actual /pool "+name);continue;}
+    await pickWallet(page,name==="registered");if(fixture.connectRefusals[name]){
      // Exact per-case copy: wait until the connect settles (rendered phase refused, already-EASY1 or ready), a fixed settle, then the text before the reason.
      const expect=fixture.connectRefusals[name];await page.waitForFunction(()=>["refused","already-EASY1","ready"].includes(window.synthetic.renderedPhase()),{},{timeout:20000,polling:100});await page.waitForTimeout(500);
      const text=await statusLine(),v=await currentView();record.refusal={text,phase:v.phase,failureReason:v.failureReason};assert.equal(text,expect.text,"REFUSAL_COPY");if(expect.reason!==null)assert.equal(v.failureReason,expect.reason,"REFUSAL_REASON");
-     if(name==="pool-ineligible")assert.equal(await page.getByRole("button",{name:"Build delegation review"}).count(),0,"NO_BUILD_WHEN_INELIGIBLE");
+     if(name==="already-EASY1"){assert(await page.getByText("Thank you for staking with EASY1.",{exact:true}).isVisible(),"ALREADY_EASY1_THANK_YOU");assert.equal(await page.getByRole("button",{name:"Delegate to EASY1",exact:true}).count(),0,"ALREADY_EASY1_NO_DELEGATE");}
+     if(name==="pool-ineligible")assert.equal(await page.getByRole("button",{name:"Delegate to EASY1"}).count(),0,"NO_BUILD_WHEN_INELIGIBLE");
      assert.equal(await page.evaluate(()=>window.synthetic.signCalls),0);assert.equal(record.posts.length,0);record.passed=true;console.log("PASS actual /pool "+name);continue;
     }
-    await page.getByRole("button",{name:"Build delegation review"}).waitFor({timeout:15000});
+    await page.getByRole("button",{name:"Delegate to EASY1"}).waitFor({timeout:15000});
     assert.equal(await page.locator('a[href^="web+cardano:"]').count(),0,'NO_CONNECTED_ORIGIN_HOP');
     if(name==="storage-unavailable"||name==="locks-unavailable"){
-     await page.getByRole("button",{name:"Build delegation review"}).click();await page.waitForFunction(()=>/coordination/.test(document.querySelector('#delegate [role="status"]').textContent));assert.equal(record.posts.length,0);assert.equal(await page.evaluate(()=>window.synthetic.signCalls),0,'CAPABILITY_REFUSAL_NO_SIGN');record.passed=true;console.log("PASS actual /pool "+name);continue;
+     await page.getByRole("button",{name:"Delegate to EASY1"}).click();await page.waitForFunction(()=>/coordination/.test(document.querySelector('#delegate [role="status"]').textContent));assert.equal(record.posts.length,0);assert.equal(await page.evaluate(()=>window.synthetic.signCalls),0,'CAPABILITY_REFUSAL_NO_SIGN');record.passed=true;console.log("PASS actual /pool "+name);continue;
     }
     if(name==="insufficient-funds"){
-     await page.getByRole("button",{name:"Build delegation review"}).click();await page.waitForFunction(()=>/^Delegation stopped before sending/.test(document.querySelector('#delegate [role="status"]')?.textContent||""),{},{timeout:15000});
-     assert.equal(await page.getByRole("button",{name:"Approve and sign in wallet"}).count(),0,"NO_REVIEW_WITHOUT_FUNDS");await stopCopy();assert.equal(await page.evaluate(()=>window.synthetic.signCalls),0,"INSUFFICIENT_FUNDS_NO_SIGN");assert.equal(record.posts.length,0);record.passed=true;console.log("PASS actual /pool "+name);continue;
+     await page.getByRole("button",{name:"Delegate to EASY1"}).click();await page.waitForFunction(()=>/^Delegation stopped before sending/.test(document.querySelector('#delegate [role="status"]')?.textContent||""),{},{timeout:15000});
+     assert.equal(await page.getByRole("button",{name:"Confirm in wallet"}).count(),0,"NO_REVIEW_WITHOUT_FUNDS");await stopCopy();assert.equal(await page.evaluate(()=>window.synthetic.signCalls),0,"INSUFFICIENT_FUNDS_NO_SIGN");assert.equal(record.posts.length,0);record.passed=true;console.log("PASS actual /pool "+name);continue;
     }
-    assert.equal(await page.evaluate(()=>window.synthetic.signCalls),0,"NO_SIGN_BEFORE_REVIEW");await page.getByRole("button",{name:"Build delegation review"}).click();await page.getByRole("button",{name:"Approve and sign in wallet"}).waitFor();
+    assert.equal(await page.evaluate(()=>window.synthetic.signCalls),0,"NO_SIGN_BEFORE_REVIEW");await page.getByRole("button",{name:"Delegate to EASY1"}).click();await page.getByRole("button",{name:"Confirm in wallet"}).waitFor();
     assert(await page.getByText("Exact fee: "+(BigInt(golden.fee)/1000000n)+"."+(BigInt(golden.fee)%1000000n).toString().padStart(6,"0")+" ADA",{exact:true}).isVisible(),"EXACT_FEE_VISIBLE");
     assert(await page.getByText("Separate registration deposit:",{exact:false}).isVisible());assert(await page.getByText("Review expires:",{exact:false}).isVisible());assert.equal(await page.evaluate(()=>window.synthetic.signCalls),0);
     // dismiss-focus-keep: whether the open review is exposed as a region named "Delegation review" (asserted in its branch).
@@ -441,13 +520,13 @@ async function main(){
      if(name==="cloned-approval"){await page.evaluate(()=>window.testController.approve({...window.testController.getView().review}));await page.waitForTimeout(1000);assert.equal(await page.evaluate(()=>window.synthetic.signCalls),0,"FORBIDDEN_CLONED_APPROVAL_SIGN");}
     }
     if(name==="two-tab-lock"){
-     const second=await context.newPage();await second.goto(origin+"/pool");await second.getByLabel("Wallet",{exact:true}).selectOption("synthetic");await second.getByRole("button",{name:"Connect selected wallet"}).click();await second.getByRole("button",{name:"Build delegation review"}).click();await second.getByText("Another delegation operation is active",{exact:false}).waitFor();assert.equal(await second.evaluate(()=>window.synthetic.signCalls),0);record.lockQuery=await page.evaluate(()=>navigator.locks.query());assert.equal(record.lockQuery.held.length,1);await second.close();await page.bringToFront();
+     const second=await context.newPage();await second.goto(origin+"/pool");await pickWallet(second);await second.getByRole("button",{name:"Delegate to EASY1"}).click();await second.getByText("Another delegation operation is active",{exact:false}).waitFor();assert.equal(await second.evaluate(()=>window.synthetic.signCalls),0);record.lockQuery=await page.evaluate(()=>navigator.locks.query());assert.equal(record.lockQuery.held.length,1);await second.close();await page.bringToFront();
     }
     if(name.startsWith("presign-"))await page.evaluate(({baseTime,remaining})=>{window.synthetic.clockDeltaMs+=baseTime+(600-remaining)*1000-Date.now();},{baseTime,remaining:Number(name.slice(8))});
     if(name==="presign-179"){
-     await page.getByRole("button",{name:"Approve and sign in wallet"}).click();await page.getByText("Delegation stopped before sending.",{exact:false}).waitFor();assert.equal(await page.evaluate(()=>window.synthetic.signCalls),0,"PRESIGN_179_NO_SIGN");assert.equal(record.posts.length,0);await stopCopy();record.passed=true;console.log("PASS actual /pool "+name);continue;
+     await page.getByRole("button",{name:"Confirm in wallet"}).click();await page.getByText("Delegation stopped before sending.",{exact:false}).waitFor();assert.equal(await page.evaluate(()=>window.synthetic.signCalls),0,"PRESIGN_179_NO_SIGN");assert.equal(record.posts.length,0);await stopCopy();record.passed=true;console.log("PASS actual /pool "+name);continue;
     }
-    if(name==="double-approval")await page.evaluate(()=>{const c=window.testController,v=c.getView().review;c.approve(v);c.approve(v);});else await page.getByRole("button",{name:"Approve and sign in wallet"}).click();await page.waitForFunction(()=>window.synthetic.signCalls===1);
+    if(name==="double-approval")await page.evaluate(()=>{const c=window.testController,v=c.getView().review;c.approve(v);c.approve(v);});else await page.getByRole("button",{name:"Confirm in wallet"}).click();await page.waitForFunction(()=>window.synthetic.signCalls===1);
     if(["account-change","network-change","input-change","registration-change","parameters-change","eligibility-change","same-account-focus"].includes(name)){
      if(name==="account-change")await page.evaluate(()=>window.synthetic.address='01'+'ab'.repeat(28)+window.synthetic.address.slice(58));
      if(name==="network-change")await page.evaluate(()=>window.synthetic.network=0);
@@ -548,7 +627,7 @@ async function main(){
       const R0=await stored();record.reported.R0=R0;assert(R0!==null&&JSON.parse(R0).txId===golden.txId&&JSON.parse(R0).stage==="unknown","REPORTED_RECORD_RETAINED_UNKNOWN");
       await page.waitForTimeout(3000);assert(statusReads(postAt)===0&&await statusText()===rep,"REPORTED_NO_STATUS_READS");
       assert(record.posts.length===1&&await page.evaluate(()=>window.synthetic.submitDispatches)===1,"NO_AUTOMATIC_RETRY");
-      assert(await page.getByText(fixture.dismissalCopy.priorNotice,{exact:true}).count()===1&&await page.getByLabel("Wallet",{exact:true}).count()===0&&await page.getByRole("button",{name:"Build delegation review"}).count()===0,"NEW_DELEGATION_BLOCKED");
+      assert(await page.getByText(fixture.dismissalCopy.priorNotice,{exact:true}).count()===1&&await page.getByRole("button",{name:"Connect wallet",exact:true}).count()===0&&await page.getByRole("button",{name:"Delegate to EASY1"}).count()===0,"NEW_DELEGATION_BLOCKED");
       const at=Date.now();await page.getByRole("button",{name:"Check status"}).click({timeout:15000}).catch(()=>{});
       for(const t1=Date.now();Date.now()-t1<15000&&!record.http.some(x=>x.at>=at&&x.path==="/blocks/latest");)await page.waitForTimeout(100);
       for(const t2=Date.now();Date.now()-t2<30000&&(await viewOf()).statusRunning;)await page.waitForTimeout(100);await page.waitForTimeout(500);
@@ -610,7 +689,7 @@ async function main(){
       // An idle Disconnect keeps the confirmation and its status line, adds the disconnected line and shows no cancellation copy.
       record.afterDisconnect={status:await statusText(),line:await page.getByText(fixture.cancelCopies.disconnected,{exact:true}).count()};assert.equal(record.afterDisconnect.status,record.confirmedText,"DISCONNECT_KEEPS_STATUS");
       assert(await page.getByText(fixture.cancelCopies.disconnected,{exact:true}).isVisible(),"WALLET_DISCONNECTED_LINE");assert(!(await page.locator('#delegate').innerText()).includes("Cancelled here"),"NO_CANCELLED_COPY");
-      await page.getByLabel("Wallet",{exact:true}).selectOption("synthetic");await page.getByRole("button",{name:"Connect selected wallet"}).click();
+      await pickWallet(page);
       await page.waitForFunction(()=>/already delegates|could not be verified|eligibility checked/.test(document.querySelector('#delegate [role="status"]')?.textContent||""),{},{timeout:20000,polling:100});
       await kept("CONFIRMED_LABEL_KEPT_AFTER_CONNECT");assert.equal(await page.getByText(fixture.cancelCopies.disconnected,{exact:true}).count(),0,"LINE_CLEARED_ON_CONNECT");
      }else if(name==="confirm-then-refresh-failure"){
@@ -640,16 +719,16 @@ async function main(){
       // A fixed construction tip for the separately reviewed second body: the page clock moves to it and the tip is held there until the review shows.
       const B=fixture.secondOperation,X=BigInt(B.constructionSlot);st.pinned={slot:Number(X),epoch:664,hash:id(Number(X)),height:Number(X-100000000n),time:(baseTime+Number(X-baseSlot)*1000)/1000};
       await page.evaluate(target=>{window.synthetic.clockDeltaMs+=target-Date.now();},baseTime+Number(X-baseSlot)*1000+1000);
-      await page.getByLabel("Wallet",{exact:true}).selectOption("synthetic");await page.getByRole("button",{name:"Connect selected wallet"}).click();
+      await pickWallet(page);
       await page.waitForFunction(()=>/eligibility checked/.test(document.querySelector('#delegate [role="status"]')?.textContent||""),{},{timeout:20000,polling:100});
       await kept("CONFIRMED_LABEL_KEPT_AFTER_CONNECT");
-      await page.getByRole("button",{name:"Build delegation review"}).click();await page.getByRole("button",{name:"Approve and sign in wallet"}).waitFor({timeout:20000});
+      await page.getByRole("button",{name:"Delegate to EASY1"}).click();await page.getByRole("button",{name:"Confirm in wallet"}).waitFor({timeout:20000});
       await kept("CONFIRMED_LABEL_KEPT_AFTER_REVIEW");st.pinned=null;
       // This tab's own review is open and holds the origin lock for its operation, so another tab writes its pending record directly.
       // The review stays: other-pending guidance applies only while no operation runs.
       const reviewText=await statusText(),second=await context.newPage();await second.goto(origin+"/pool");await second.locator('#delegate [role="status"]').waitFor();
       await second.evaluate(r=>{localStorage.setItem("easy1staking:delegation-recovery",r);},JSON.stringify(fixture.otherTabRecord));await second.close();
-      await page.waitForTimeout(1000);const v=await viewOf();record.reviewOtherTab={reviewText,phase:v.phase,text:await statusText(),approve:await page.getByRole("button",{name:"Approve and sign in wallet"}).count()};
+      await page.waitForTimeout(1000);const v=await viewOf();record.reviewOtherTab={reviewText,phase:v.phase,text:await statusText(),approve:await page.getByRole("button",{name:"Confirm in wallet"}).count()};
       assert(v.phase==="review"&&record.reviewOtherTab.text===reviewText&&record.reviewOtherTab.approve===1,"NO_OTHER_PENDING_DURING_REVIEW");
       // Cancel here sends nothing. After the confirmation cutoff the only wallet calls are the deliberate reconnect and build: no signature.
       await page.getByRole("button",{name:"Cancel here"}).click();await page.getByText(fixture.cancelCopies.idle,{exact:true}).waitFor({timeout:15000}).catch(()=>{});
@@ -695,12 +774,12 @@ async function main(){
       // A fixed construction tip for the separately reviewed second body: the page clock moves to it and the tip is held there until the review shows.
       const B=fixture.secondOperation,X=BigInt(B.constructionSlot);st.pinned={slot:Number(X),epoch:664,hash:id(Number(X)),height:Number(X-100000000n),time:(baseTime+Number(X-baseSlot)*1000)/1000};
       await page.evaluate(target=>{window.synthetic.clockDeltaMs+=target-Date.now();},baseTime+Number(X-baseSlot)*1000+1000);
-      await page.getByLabel("Wallet",{exact:true}).selectOption("synthetic");await page.getByRole("button",{name:"Connect selected wallet"}).click();
+      await pickWallet(page);
       await page.waitForFunction(()=>/eligibility checked/.test(document.querySelector('#delegate [role="status"]')?.textContent||""),{},{timeout:20000,polling:100});
       await kept("CONFIRMED_LABEL_KEPT_AFTER_CONNECT");
-      await page.getByRole("button",{name:"Build delegation review"}).click();await page.getByRole("button",{name:"Approve and sign in wallet"}).waitFor({timeout:20000});
+      await page.getByRole("button",{name:"Delegate to EASY1"}).click();await page.getByRole("button",{name:"Confirm in wallet"}).waitFor({timeout:20000});
       await kept("CONFIRMED_LABEL_KEPT_AFTER_REVIEW");st.pinned=null;
-      await page.getByRole("button",{name:"Approve and sign in wallet"}).click();await page.getByText("Submitted to Blockfrost.",{exact:false}).waitFor({timeout:30000});await page.waitForTimeout(1500);
+      await page.getByRole("button",{name:"Confirm in wallet"}).click();await page.getByText("Submitted to Blockfrost.",{exact:false}).waitFor({timeout:30000});await page.waitForTimeout(1500);
       const v=await viewOf(),codes=await page.locator('#delegate code').allInnerTexts(),body=await page.locator('#delegate').innerText(),raw=await stored();
       record.secondOperation={txId:v.txId,phase:v.phase,confirmation:v.confirmation,codes,raw,constructionTips:record.http.filter(x=>x.path==="/blocks/latest"&&x.slot===Number(X)).length};
       assert(v.txId===B.txId&&codes.includes(B.txId),"ACTIVE_ID_SHOWN");
@@ -762,7 +841,7 @@ async function main(){
        const v=await viewOf();record.statusReason=v.statusReason;record.dismiss.checks.push({statusReason:v.statusReason,phase:v.phase,text:await statusText(),dismissal:v.dismissal});
        assert.equal(v.statusReason,expected,"DISMISS_STATUS_REASON");return at;
       }
-      const open=async()=>{await page.getByRole("button",{name:copy.offer}).click();await region().waitFor({timeout:5000});};
+      const open=async()=>{await page.getByRole("button",{name:copy.offer}).click();await region().waitFor({timeout:5000});assert(await page.getByRole("button",{name:"Check status",exact:true}).isVisible(),"DISMISSAL_STATUS_ACCESSIBLE");assert.equal(await page.locator("#delegate .btn-primary").count(),1,"DISMISSAL_SINGLE_PRIMARY");};
       const fill=value=>page.getByLabel(copy.attestationLabel,{exact:true}).fill(value??copy.attestationPhrase);
       // A confirm attempt has ended when no status work runs and no dismissal is confirming; then a fixed settle.
       async function settled(){for(let i=0;i<300;i++){const v=await viewOf();if(!v.statusRunning&&v.dismissal?.stage!=="confirming")break;await page.waitForTimeout(100);}await page.waitForTimeout(500);return Date.now();}
@@ -791,7 +870,7 @@ async function main(){
       }
       const dismissedKept=async label=>{const n=await dismissedRegion().count(),shown=n?await dismissedRegion().innerText():"",code=n?await dismissedRegion().locator("code").innerText():"";assert(n===1&&shown.includes(copy.dismissedCaption)&&code===golden.txId,label);};
       async function reconnect(){
-       await page.getByLabel("Wallet",{exact:true}).selectOption("synthetic");await page.getByRole("button",{name:"Connect selected wallet"}).click();
+       await pickWallet(page);
        await page.waitForFunction(()=>["refused","already-EASY1","ready"].includes(window.synthetic.renderedPhase()),{},{timeout:20000,polling:100});await page.waitForTimeout(500);
        const v=await viewOf();record.dismiss.reconnect={text:await statusText(),phase:v.phase,failureReason:v.failureReason};return v;
       }
@@ -904,9 +983,9 @@ async function main(){
       }else if(name==="dismiss-expired"){
        await dismissAll(null);await cutoff();
        // Reconnect after the cutoff: a fresh review builds and is never approved.
-       const v=await reconnect();assert.equal(v.phase,"ready","RECONNECT_READY");await page.getByRole("button",{name:"Build delegation review"}).waitFor({timeout:5000});
+       const v=await reconnect();assert.equal(v.phase,"ready","RECONNECT_READY");await page.getByRole("button",{name:"Delegate to EASY1"}).waitFor({timeout:5000});
        await dismissedKept("DISMISSED_LABEL_KEPT_AFTER_CONNECT");
-       await page.getByRole("button",{name:"Build delegation review"}).click();await page.getByRole("button",{name:"Approve and sign in wallet"}).waitFor({timeout:20000});
+       await page.getByRole("button",{name:"Delegate to EASY1"}).click();await page.getByRole("button",{name:"Confirm in wallet"}).waitFor({timeout:20000});
        await dismissedKept("DISMISSED_LABEL_KEPT_AFTER_REVIEW");
        assert(await page.evaluate(()=>window.synthetic.signCalls)===1&&record.posts.length===1,"OWN_REVIEW_NOT_APPROVED");
       }else if(name==="dismiss-at-ttl"){
@@ -927,7 +1006,7 @@ async function main(){
        await dismissAll(id(0x5b5b));await cutoff();
        const v=await reconnect();
        assert.equal(record.dismiss.reconnect.text,"Current chain information could not be verified. Use your wallet directly or reconnect later.","SOURCE_FALLBACK_COPY");assert.equal(v.failureReason,"source:INPUT","SOURCE_INPUT_REASON");
-       assert.equal(await page.getByRole("button",{name:"Build delegation review"}).count(),0,"NO_BUILD_AFTER_SPENT_ELSEWHERE");
+       assert.equal(await page.getByRole("button",{name:"Delegate to EASY1"}).count(),0,"NO_BUILD_AFTER_SPENT_ELSEWHERE");
       }else if(name==="dismiss-missing-rows"){
        await follow(TTL+5n);await check("unavailable:INPUT_ROWS");
        assert.equal(await statusText(),apology,"APOLOGY_ON_MISSING_ROWS");assert.equal(await offerCount(),0,"NO_DISMISS_OFFER");await retained("RECORD_RETAINED_ON_MISSING_ROWS");
@@ -937,7 +1016,7 @@ async function main(){
        s.routes.set(`/txs/${chain.registrationId}/delegations`,[{cert_index:0,index:0,address:account,pool_id:chain.poolId,active_epoch:666}]);
        s.routes.set("/accounts/"+account+"/delegations",[{...s.history(chain.registrationId),pool_id:chain.poolId,amount:"0",active_epoch:666}]);s.routes.get("/accounts/"+account).pool_id=chain.poolId;
        await reconnect();assert.equal(record.dismiss.reconnect.text,"This account already delegates to EASY1. No transaction is needed.","ALREADY_EASY1_COPY");
-       assert.equal(await page.getByRole("button",{name:"Build delegation review"}).count(),0,"NO_BUILD_WHEN_ALREADY_EASY1");await dismissedKept("DISMISSED_LABEL_KEPT_AFTER_CONNECT");
+       assert.equal(await page.getByRole("button",{name:"Delegate to EASY1"}).count(),0,"NO_BUILD_WHEN_ALREADY_EASY1");await dismissedKept("DISMISSED_LABEL_KEPT_AFTER_CONNECT");
       }else if(name==="dismiss-cancel"){
        await follow(TTL+5n);await check("not-found:EXPIRED_UNSEEN");await open();await fill();const typedAt=Date.now();await page.waitForTimeout(3000);
        const locks=await page.evaluate(()=>navigator.locks.query());record.dismiss.typing={reads:reads(typedAt).length,held:locks.held.length};
@@ -1243,7 +1322,7 @@ async function main(){
      await page.getByText("Submitted to Blockfrost.",{exact:false}).waitFor({timeout:name==="long-consent"?45000:name==="post-reply-timely-hidden"?35000:15000});
      await page.waitForTimeout(1500); // Fixed settle window: a late duplicate dispatch is intercepted asynchronously.
      if(name==="long-consent"){record.realConsentElapsedMs=await page.evaluate(()=>window.synthetic.replyAt-window.synthetic.signAt);assert(record.realConsentElapsedMs>=31000,'CONSENT_MAY_EXCEED_30_SECONDS');}assert.equal(record.posts.length,1,"ONE_POST");assert.equal(await page.evaluate(()=>window.synthetic.submitDispatches),1,"ONE_DISPATCH");assert.equal(await page.evaluate(()=>window.synthetic.signCalls),1);const retained=await page.evaluate(()=>JSON.parse(localStorage.getItem("easy1staking:delegation-recovery")));assert.equal(retained.txId,record.signatures[0].txId);assert.equal(retained.stage,"submitted");record.recovery=retained;
-     if(name==="origin-recovery"){await page.reload();await page.getByText('A prior operation is unresolved',{exact:false}).waitFor();assert.equal(await page.getByRole('button',{name:'Connect selected wallet'}).count(),0);assert.equal(record.posts.length,1);}
+     if(name==="origin-recovery"){await page.reload();await page.getByText('A prior operation is unresolved',{exact:false}).waitFor();assert.equal(await page.getByRole('button',{name:'Connect wallet'}).count(),0);assert.equal(record.posts.length,1);}
      if(name==="isolated-context"){const isolated=await browser.newContext();const p=await isolated.newPage();await p.route('**/*',route=>{const u=new URL(route.request().url());return u.origin===origin?route.continue():route.abort();});await p.goto(origin+'/pool');assert.equal(await p.evaluate(()=>localStorage.getItem('easy1staking:delegation-recovery')),null,'ORIGIN_CONTEXTS_DO_NOT_SHARE');await isolated.close();}
      const signed=record.signatures[0];assert.equal(pythonHash(signed.bodyHex),signed.txId,"INDEPENDENT_ID");assert.deepEqual(Object.keys(retained),["schemaVersion","networkId","poolId","txId","invalidHereafterSlot","inputRefs","createdAt","stage"]);
     }

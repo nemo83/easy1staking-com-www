@@ -191,3 +191,31 @@ retain exact ADA precision. Missing live stake remains unavailable without
 substituting active stake. Saturation shows the percentage with its fractional
 part truncated and remains uncapped above 100%. Observation times, five-minute
 expiry and independent unavailable fields retain their existing behavior.
+
+
+## Unified staking entry
+
+The top of `/pool` combines a short introduction, the existing observed pool
+facts and one wallet/delegation card. Header and homepage staking links target
+`/pool#delegate`. On the Pool page, Pool and Stake links scroll the existing
+section without changing its URL or replacing the current connection or review.
+The mobile layout places the wallet card before the complete pool facts.
+
+Connect wallet opens a native keyboard-accessible dialog of detected providers.
+Discovery uses local text and initials, reads no provider name or icon metadata,
+and never connects automatically. Cancel and Escape return focus. The list
+refreshes every two seconds; a delayed mobile hint appears only on coarse-pointer
+screens no wider than 1050px after four seconds without a usable provider. The
+wallet-browser link is limited to the existing approved site origins.
+
+Delegate to EASY1 deliberately builds the existing exact review. Confirm in
+wallet approves that current review, with its exact fee, separate registration
+deposit, destination, expiry and browser-recovery disclosure still visible.
+Voting delegation remains unchanged. Pending recovery takes precedence over
+normal connection and delegation controls, including if it arrives while the
+wallet picker is open. Status, retry and dismissal retain their existing checks.
+
+The connected-account presentation is still being completed separately. It
+currently labels the existing hexadecimal value as Connected stake credential;
+this update does not supply a stake-address or balance summary, quiet unknown
+state, saved-provider reconnect or wallet-specific mobile routes.

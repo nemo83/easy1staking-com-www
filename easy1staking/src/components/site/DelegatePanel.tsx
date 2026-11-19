@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { WalletPicker } from "./WalletPicker";
 import type { DelegationView, createDelegationController } from "@/lib/site/delegation/controller";
 import { DISMISSAL_COPY, RETRY_COPY, SUBMIT_COPY } from "@/lib/site/delegation/messages";
 import styles from "./EditorialPages.module.css";
@@ -13,11 +14,11 @@ function ada(lovelace: string): string {
   const value = BigInt(lovelace);
   return `${value / BigInt(1000000)}.${(value % BigInt(1000000)).toString().padStart(6, "0")} ADA`;
 }
-export function DelegatePanel() {
+export function DelegatePanel({ facts }: { facts: ReactNode }) {
   const controller = useRef<Controller | null>(null);
   const [view, setView] = useState<DelegationView | null>(null);
-  const [wallets, setWallets] = useState<string[]>([]);
-  const [chosen, setChosen] = useState("");
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const pickerShown = useRef(false);
   // The typed attestation is panel-local: the controller sees it only on Confirm.
   const [attestation, setAttestation] = useState("");
   useEffect(() => {
@@ -31,17 +32,11 @@ export function DelegatePanel() {
       const unsubscribe = instance.subscribe(update); update();
       dispose = () => { unsubscribe(); instance.dispose(); };
     });
-    const detect = () => {
-      try {
-        const providers = (window as unknown as { cardano?: Record<string, { enable?: unknown }> }).cardano;
-        setWallets(Object.keys(providers ?? {}).filter(id => /^[a-zA-Z0-9_-]{1,64}$/.test(id) && typeof providers![id]?.enable === "function"));
-      } catch { setWallets([]); }
-    };
-    detect(); const timer = window.setInterval(detect, 2000);
-    return () => { active = false; window.clearInterval(timer); dispose?.(); controller.current = null; };
+    return () => { active = false; dispose?.(); controller.current = null; };
   }, []);
   const busy = !!view && busyPhases.includes(view.phase);
   const prior = view?.recovery.status !== "absent";
+  useEffect(() => { if (prior || busy) setPickerOpen(false); }, [prior, busy]);
   // A confirmed result keeps its own label whatever the wallet/action phase shows, but only while its ID is the active one; other IDs are labelled by phase.
   const confirmed = view?.confirmation && view.confirmation.txId === view.txId ? view.confirmation : null;
   const dismissed = view?.dismissed && view.dismissed.txId === view.txId ? view.dismissed : null;
@@ -57,12 +52,25 @@ export function DelegatePanel() {
     if (lost && opened) attestationInput.current?.focus();
     else if (lost && closed) statusLine.current?.focus();
   }, [dialog]);
-  return <section id="delegate" className={`wrap section ${styles.authored}`} aria-labelledby="delegate-title">
-    <div className="eyebrow">Stake-only delegation</div>
-    <h2 id="delegate-title">Stake with <em>EASY1.</em></h2>
-    <p>Your wallet signs an independently checked mainnet stake delegation. Your voting delegation stays unchanged.</p>
-    {view?.walletBrowseHref && <p><a className="text-link" href={view.walletBrowseHref}>Open this page in a compatible wallet browser</a></p>}
-    <div className={styles.facts}>
+  useEffect(() => {
+    const closed = pickerShown.current && !pickerOpen;
+    pickerShown.current = pickerOpen;
+    if (closed && (document.activeElement === null || document.activeElement === document.body)) statusLine.current?.focus();
+  }, [pickerOpen, view]);
+  function selectWallet(id: string) {
+    const current = controller.current?.getView();
+    setPickerOpen(false);
+    if (!current || current.recovery.status !== "absent" || busyPhases.includes(current.phase) || current.statusRunning) return;
+    void controller.current?.connect(id);
+  }
+  return <section id="delegate" tabIndex={-1} className={`wrap section ${styles.staking}`} aria-labelledby="delegate-title">
+    <div className={styles.stakingIntro}>
+      <h1 id="delegate-title">Stake with <em>EASY1.</em></h1>
+      <p>A Cardano stake pool, built and operated by Giovanni. Connect your wallet to review a stake-only delegation to EASY1.</p>
+    </div>
+    <div data-wallet-card className={`${styles.facts} ${styles.walletCard}`}>
+      <div className="eyebrow">Stake-only delegation</div>
+      <p>Your wallet signs an independently checked mainnet stake delegation. Your voting delegation stays unchanged.</p>
       {!view && <p role="status">Preparing wallet controls…</p>}
       {view && <>
         <p role="status" aria-live="polite" aria-atomic="true" tabIndex={-1} ref={statusLine}>{view.message}</p>
@@ -80,12 +88,12 @@ export function DelegatePanel() {
           <div className={styles.poolIdentity}>{DISMISSAL_COPY.dismissedCaption}<code>{dismissed.txId}</code></div>
         </div>}
         {view.statusRunning && <p className="mt-4">Checking the chain for this transaction. This uses read-only chain data, never your wallet.</p>}
-        {view.canCheckStatus && !busy && <button type="button" className="btn btn-primary mt-6" onClick={() => { void controller.current?.checkStatus(); }}>Check status</button>}
+        {view.canCheckStatus && !busy && <button type="button" className={`btn ${view.canRetry || dialog ? "btn-secondary" : "btn-primary"} mt-6`} onClick={() => { void controller.current?.checkStatus(); }}>Check status</button>}
         {view.canRetry && !busy && <>
           <p className="mt-4">{RETRY_COPY.note}</p>
           <button type="button" className="btn btn-primary mt-6 whitespace-normal" onClick={() => { void controller.current?.retry(); }}>{RETRY_COPY.offer}</button>
         </>}
-        {view.dismissal?.stage === "offered" && <button type="button" className="btn btn-primary mt-6" onClick={() => { if (view.dismissal) controller.current?.openDismissal(view.dismissal); }}>{DISMISSAL_COPY.offer}</button>}
+        {view.dismissal?.stage === "offered" && <button type="button" className="btn btn-secondary mt-6" onClick={() => { if (view.dismissal) controller.current?.openDismissal(view.dismissal); }}>{DISMISSAL_COPY.offer}</button>}
         {view.dismissal && dialog && <div className="mt-6" role="region" aria-label={DISMISSAL_COPY.region}>
           <p>{DISMISSAL_COPY.disclosure}</p>
           {view.dismissal.spentElsewhere && <p>{DISMISSAL_COPY.spentElsewhere}</p>}
@@ -99,15 +107,11 @@ export function DelegatePanel() {
             <button type="button" className="text-link" onClick={() => { if (view.dismissal) controller.current?.closeDismissal(view.dismissal); }}>{DISMISSAL_COPY.keep}</button>
           </div>
         </div>}
-        {!busy && !prior && <div className="mt-6 flex flex-wrap items-center gap-3">
-          <label htmlFor="wallet-choice">Wallet</label>
-          <select id="wallet-choice" value={chosen} onChange={event => setChosen(event.target.value)} className="max-w-full rounded border border-line bg-bg p-3">
-            <option value="">Choose a wallet</option>{wallets.map(id => <option key={id} value={id}>{id}</option>)}
-          </select>
-          <button type="button" className="btn btn-primary" disabled={!chosen} onClick={() => { void controller.current?.connect(chosen); }}>Connect selected wallet</button>
-          {wallets.length === 0 && <p>No CIP-30 wallet detected. Open your wallet browser or install a compatible extension, then return here.</p>}
-        </div>}
-        {view.phase === "ready" && !prior && <button type="button" className="btn btn-primary mt-6" onClick={() => { void controller.current?.prepare(); }}>Build delegation review</button>}
+        {!busy && !prior && !view.walletId && <button type="button" className="btn btn-primary mt-6" onClick={() => setPickerOpen(true)}>Connect wallet</button>}
+        {view.phase === "already-EASY1" && !prior && <p className="mt-4">Thank you for staking with EASY1.</p>}
+        <WalletPicker open={pickerOpen} onClose={() => setPickerOpen(false)} onSelect={selectWallet}
+          hintEligible={!busy && !prior && !view.walletId} browseHref={view.walletBrowseHref} />
+        {view.phase === "ready" && !prior && <button type="button" className="btn btn-primary mt-6" onClick={() => { void controller.current?.prepare(); }}>Delegate to EASY1</button>}
         {view.review && <div className="mt-6" role="region" aria-label="Delegation review">
           <h3>Review stake delegation</h3>
           <div className={styles.poolIdentity}>Account<code>{view.review.account}</code>EASY1 pool ID<code>{view.review.poolId}</code></div>
@@ -116,13 +120,15 @@ export function DelegatePanel() {
           <p>Review expires: <time dateTime={new Date(view.review.expiresAt).toISOString()}>{new Date(view.review.expiresAt).toISOString()}</time></p>
           <p>This transaction changes only stake delegation to EASY1.</p>
           <p>Recovery is saved only in this browser while its storage is retained. Browser coordination cannot prevent actions in other apps, origins or devices.</p>
-          <button type="button" className="btn btn-primary mt-4" onClick={() => { if (view.review) controller.current?.approve(view.review); }}>Approve and sign in wallet</button>
+          <button type="button" className="btn btn-primary mt-4" onClick={() => { if (view.review) controller.current?.approve(view.review); }}>Confirm in wallet</button>
         </div>}
         <div className="mt-6 flex flex-wrap gap-4">
           {busy && <button type="button" className="text-link" onClick={() => controller.current?.cancel()}>Cancel here</button>}
+          {!busy && !prior && view.walletId && <button type="button" className="text-link" onClick={() => setPickerOpen(true)}>Change wallet</button>}
           {view.walletId && <button type="button" className="text-link" onClick={() => controller.current?.disconnect()}>Disconnect wallet</button>}
         </div>
       </>}
     </div>
+    <div className={styles.stakingFacts}>{facts}</div>
   </section>;
 }

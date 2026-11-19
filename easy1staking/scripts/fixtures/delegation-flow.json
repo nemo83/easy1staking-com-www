@@ -173,7 +173,20 @@
     "dismiss-focus-keep",
     "dismiss-focus-confirm",
     "dismiss-focus-confirmed",
-    "public-copy"
+    "public-copy",
+    "unified-entry",
+    "picker-keyboard",
+    "picker-delayed",
+    "hint-mobile",
+    "hint-desktop",
+    "hint-provider",
+    "hint-approved",
+    "hint-preview",
+    "review-navigation",
+    "pending-entry",
+    "picker-pending-storage",
+    "picker-pending-select",
+    "review-content"
   ],
   "additionalCases": [
     "missing-configuration"
@@ -784,6 +797,58 @@
       "posts": 1
     },
     "public-copy": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "unified-entry": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "picker-keyboard": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "picker-delayed": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "hint-mobile": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "hint-desktop": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "hint-provider": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "hint-approved": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "hint-preview": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "review-navigation": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "pending-entry": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "picker-pending-storage": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "picker-pending-select": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "review-content": {
       "submitDispatches": 0,
       "posts": 0
     }
