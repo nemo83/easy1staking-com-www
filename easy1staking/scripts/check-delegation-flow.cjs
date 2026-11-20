@@ -71,7 +71,7 @@ function sourceOracleKit(){
  // Public emissions own these milestones. Each marker is reserved before queuing,
  // so synchronous reentrant emissions cannot schedule a second continuation.
  function watchStage(controller,snapshot,enqueue=queueMicrotask){
-  const before=snapshot(),record={before,progress:false,sawNull:false,publication:null,terminal:null,input:null,failure:null,errors:[]},reserved=new Set();let closed=false,off=()=>{};
+  const before=snapshot(),record={before,progress:false,sawNull:false,publication:null,terminal:null,preLease:null,input:null,failure:null,errors:[]},reserved=new Set();let closed=false,off=()=>{};
   const queue=field=>{if(reserved.has(field))return;reserved.add(field);enqueue(()=>{if(closed)return;try{record[field]=snapshot();}catch(error){record.errors.push(String(error));}});};
   const read=()=>{try{
    const view=controller.getView();if(closed)return;
@@ -80,11 +80,12 @@ function sourceOracleKit(){
    if(record.sawNull&&view.account!==null)queue("input");
    if(record.sawNull&&view.account===null&&!busy(view)&&view.phase!==before.view.phase)queue("failure");
    if(record.progress&&!busy(view)){queue("publication");if(view.phase!=="ready")queue("terminal");}
-   else if(!busy(view)&&view.phase!=="ready"&&JSON.stringify(view)!==JSON.stringify(before.view))queue("terminal");
+   else if(!busy(view)&&view.phase!=="ready"&&JSON.stringify(view)!==JSON.stringify(before.view))queue("preLease");
   }catch(error){record.errors.push(String(error));}};
   off=controller.subscribe(read);
   return{record,stop(){closed=true;off();}};
  }
+ const ownedPublication=record=>record.progress&&[record.publication,record.terminal].find(value=>value&&!busy(value.view))||null;
  function inputOnce(controller,snapshot,enqueue=queueMicrotask){
   const record={sawNull:false,observed:null,failure:null,errors:[]};let off=()=>{},closed=false,queued=false;
   off=controller.subscribe(()=>{try{const view=controller.getView();if(closed||queued)return;
@@ -109,6 +110,9 @@ function sourceOracleKit(){
   const fields=["status"];if(view.stakeAddress!==null)fields.push("address");
   if(view.review)fields.push("review","confirm","codes");else if(view.phase==="already-EASY1")fields.push("thanks");else if(view.canReassess||view.phase==="ready")fields.push("delegate");else if(view.canCheckStatus)fields.push("checkStatus");
   return fields.some(key=>JSON.stringify(before[key])!==JSON.stringify(after[key]));
+ }
+ function negativeEvidence(projection){const deciding=projection.matched===true&&projection.carrierChanged===true;
+  return{projectionKey:projection.key,projection,deciding,designation:deciding?"deciding after changed positive carrier":"non-deciding consistency observation"};
  }
  const finalRead=(r,id)=>!!r&&r.id===id&&r.status===200&&r.done===true&&r.released===true&&r.task===true&&r.error===null&&r.complete===true;
  const cancellation=(r,host)=>{
@@ -140,7 +144,7 @@ function sourceOracleKit(){
  function taskSnapshot(record,snapshot,Channel=MessageChannel){
   const channel=new Channel();channel.port1.onmessage=()=>{try{record.view=snapshot();record.task=true;}catch(error){record.error=String(error);}finally{channel.port1.close();channel.port2.close();}};channel.port2.postMessage(null);
  }
- return{completed,busy,relative,needsPreparation,preparation,watchStage,inputOnce,inputEvidence,carrier,carrierChanged,finalRead,cancellation,missWindow,bound,armFinal,finalEvent,readyOnce,readerObserver,taskSnapshot};
+ return{completed,busy,relative,needsPreparation,preparation,watchStage,ownedPublication,inputOnce,inputEvidence,carrier,carrierChanged,negativeEvidence,finalRead,cancellation,missWindow,bound,armFinal,finalEvent,readyOnce,readerObserver,taskSnapshot};
 }
 // The caller inventory is taken from executable AST nodes, including each enclosing
 // case branch. A good pure predicate cannot compensate for an unwired caller.
@@ -161,6 +165,8 @@ function accountCallerGate(source){
  assert.equal(calls(fn("beginAccountStage"),"watchStage").length,1,"INSTRUMENT_ACCOUNT_STAGE_SUBSCRIPTION");
  const preparation=calls(fn("finishAccountStage"),"preparation");assert.equal(preparation.length,1,"INSTRUMENT_ACCOUNT_PREPARE_WIRING");assert.equal(preparation[0].arguments[2].getText(tree),"stage.beforeEntries","INSTRUMENT_ACCOUNT_PREPARE_RELATIVE_BASELINE");
  const selection=calls(fn("finishAccountStage"),"needsPreparation");assert.equal(selection.length,1,"INSTRUMENT_ACCOUNT_PREPARE_SELECTION_WIRING");assert.equal(selection[0].arguments[2].getText(tree),"stage.beforeEntries","INSTRUMENT_ACCOUNT_SELECTION_RELATIVE_BASELINE");
+ const ownedSelection=calls(fn("finishAccountStage"),"ownedPublication");assert.equal(ownedSelection.length,1,"INSTRUMENT_ACCOUNT_OWNED_PUBLICATION_WIRING");
+ const negative=calls(fn("retryDomAssertion"),"negativeEvidence");assert.equal(negative.length,1,"INSTRUMENT_DOM_NEGATIVE_EVIDENCE_WIRING");assert.equal(negative[0].arguments[0].getText(tree),"projection","INSTRUMENT_DOM_NEGATIVE_PROJECTION_WIRING");
  for(const name of ["refresh","newSameKey"]){const local=locals(name);assert.equal(calls(local,"armPublicInput").length,1,"INSTRUMENT_ACCOUNT_INPUT_ARM_"+name);assert.equal(calls(local,"publicInput").length,1,"INSTRUMENT_ACCOUNT_INPUT_OUTCOME_"+name);assert.equal(calls(local,"waitForTimeout").length,0,"INSTRUMENT_ACCOUNT_INPUT_NO_SLEEP_"+name);}
  const inputSites=calls(block,"armPublicInput").map(node=>{let key=ts.isStringLiteral(node.arguments[1])?node.arguments[1].text:null;
   if(!key){for(let parent=node.parent;parent&&parent!==block;parent=parent.parent)if(ts.isVariableDeclaration(parent)&&["refresh","newSameKey"].includes(parent.name.getText(tree)))key=parent.name.getText(tree);if(!key)key="grace-cycle";}
@@ -171,7 +177,16 @@ function accountCallerGate(source){
  assert.deepEqual(calls(block,"waitForTimeout").map(node=>Number(node.arguments[0].getText(tree))).sort((a,b)=>a-b),[25,1200,5000,5300],"INSTRUMENT_ACCOUNT_SLEEP_CLASSIFICATION");
  assert.equal(calls(block,"refresh").length,5,"INSTRUMENT_ACCOUNT_REFRESH_CALLERS");assert.equal(calls(block,"newSameKey").length,7,"INSTRUMENT_ACCOUNT_CHANGED_INPUT_CALLERS");
  const cases=fixture.allCases.filter(name=>name.startsWith("account-")&&name!=="account-change");assert.equal(cases.length,53,"INSTRUMENT_ACCOUNT_CASE_CENSUS");
- return{cases,sites,inputSites,preparation:{start:preparation[0].arguments[2].getStart(tree),end:preparation[0].arguments[2].end},selection:{start:selection[0].getStart(tree),end:selection[0].end},subscription:{start:calls(fn("beginAccountStage"),"watchStage")[0].expression.getStart(tree),end:calls(fn("beginAccountStage"),"watchStage")[0].expression.end}};
+ const reconnect=[];const findReconnect=node=>{if(ts.isIfStatement(node)&&node.expression.getText(tree)==="initialConnect")reconnect.push(node);ts.forEachChild(node,findReconnect);};findReconnect(block);
+ const hasDisconnect=node=>{let found=false;const scan=n=>{if(ts.isStringLiteral(n)&&n.text==="Disconnect wallet")found=true;ts.forEachChild(n,scan);};scan(node);return found;};
+ const setup=reconnect.find(node=>hasDisconnect(node.thenStatement)),select=reconnect.find(node=>calls(node.thenStatement,"pickWallet").length===1),armCall=calls(block,"beginStage").find(node=>node.arguments[0]?.text==="replacement-assessment");let arm=armCall;
+ while(arm&&!ts.isVariableStatement(arm))arm=arm.parent;
+ assert(setup&&select&&arm&&setup.parent===arm.parent&&select.parent===arm.parent,"INSTRUMENT_RECONNECT_SETUP_ORDER");const statements=arm.parent.statements,setupIndex=statements.indexOf(setup),armIndex=statements.indexOf(arm),selectIndex=statements.indexOf(select);
+ assert(armIndex===setupIndex+1&&selectIndex===armIndex+1,"INSTRUMENT_RECONNECT_SETUP_ORDER");
+ const quietCall=calls(block,"beginStage").find(node=>node.arguments[0]?.text==="quiet-chain");let quietGuard=quietCall;
+ while(quietGuard&&quietGuard!==block&&!ts.isConditionalExpression(quietGuard))quietGuard=quietGuard.parent;
+ assert(quietGuard&&ts.isConditionalExpression(quietGuard)&&quietGuard.condition.getText(tree)==='name==="account-post-show-cancel"'&&quietGuard.whenTrue.kind===ts.SyntaxKind.NullKeyword&&quietGuard.whenFalse.getStart(tree)<=quietCall.getStart(tree),"INSTRUMENT_POST_SHOW_NO_GENERIC_STAGE");
+ return{cases,sites,inputSites,preparation:{start:preparation[0].arguments[2].getStart(tree),end:preparation[0].arguments[2].end},selection:{start:selection[0].getStart(tree),end:selection[0].end},ownedSelection:{start:ownedSelection[0].getStart(tree),end:ownedSelection[0].end},negativeProjection:{start:negative[0].arguments[0].getStart(tree),end:negative[0].arguments[0].end},reconnectOrder:{start:setup.getStart(tree),end:arm.end,replacement:arm.getText(tree)+"\n"+setup.getText(tree)},quietGuard:{start:quietGuard.getStart(tree),end:quietGuard.end,replacement:quietGuard.whenFalse.getText(tree)},subscription:{start:calls(fn("beginAccountStage"),"watchStage")[0].expression.getStart(tree),end:calls(fn("beginAccountStage"),"watchStage")[0].expression.end}};
 }
 // Q may borrow only the successful healthy path's operational bound for this exact
 // missing-locked-recheck source pair. It supplies timing, never the mutant's semantic verdict.
@@ -332,7 +347,10 @@ async function sourceOracleSelfTest(){
   ["assessment-owned-progress",kit.watchStage,[["record.progress&&!busy(view)","!busy(view)"]],"STAGE_UNOWNED_READY_NOT_PUBLICATION"],
   ["assessment-queued-callback",kit.watchStage,[["enqueue(()=>{if(closed)return;try{record[field]=snapshot();}catch(error){record.errors.push(String(error));}});","record[field]=snapshot();"]],"STAGE_ASSESSMENT_MARKER_QUEUED"],
   ["input-null-progression",kit.inputOnce,[["if(!record.sawNull)return;","if(false)return;"]],"INPUT_ENABLE_ENTRY_NOT_COMPLETION_false"],
-  ["review-account-carrier",kit.carrier,[["&&dom.codes.includes(view.review.account)",""]],"DOM_REVIEW_WRONG_IDENTITY_REJECTED"]
+  ["review-account-carrier",kit.carrier,[["&&dom.codes.includes(view.review.account)",""]],"DOM_REVIEW_WRONG_IDENTITY_REJECTED"],
+  ["restore-unowned-terminal",kit.watchStage,[["queue(\"preLease\")","queue(\"terminal\")"]],"STAGE_SETUP_TERMINAL_NOT_OWNED"],
+  ["owned-publication-progress",kit.ownedPublication,[["record.progress&&","true&&"]],"STAGE_OWNED_PUBLICATION_PROGRESS_GATE"],
+  ["negative-unchanged-deciding",kit.negativeEvidence,[["projection.carrierChanged===true","true"]],"DOM_NEGATIVE_UNCHANGED_NONDECIDING"]
  ]){
   const original=scope.toString();let changedScope=original;for(const [old,replacement] of edits){assert.equal(changedScope.split(old).length,2,"INSTRUMENT_STAGE_MUTANT_UNIQUE_"+name);changedScope=changedScope.replace(old,replacement);}
   const changed=source.replace(original,changedScope);assert.notEqual(changed,source,"INSTRUMENT_STAGE_MUTANT_APPLIED_"+name);const candidate=Function("return ("+changed+")")()();let red=null;
@@ -356,19 +374,25 @@ function stageOracleSelfTest(kit){
  expect("STAGE_PRELEASE_REFUSAL_EMISSION",decision("refused",{...current,prepare:2},{emittedTerminal:true})==="pre-lease-refusal");expect("STAGE_READY_UNEMITTED_REFUSAL_NOT_DECLINE",decision("refused",{...current,prepare:2})==="pending");
  expect("STAGE_NONREADY_DETERMINATE_DECLINE",decision("unavailable",{...current,prepare:2},{before:{phase:"unavailable"}})==="declined-non-ready");expect("STAGE_COUPLED_BASELINE_NOT_CALL_ADMISSION",decision("unavailable",{...current,prepare:2},{direct:false,before:{phase:"unavailable"}})==="pending");expect("STAGE_UNCLEAN_PRIOR_PREPARE_REJECTED",decision("review",current,{clean:false})==="unclean-baseline");
  for(const phase of ["ready","connecting","assessing","reconciling","building","signing","checking","submitting"])expect("STAGE_BUSY_PENDING_"+phase,decision(phase)==="pending");
- const double=()=>{let view={phase:"disconnected",account:null,message:"before"};const listeners=new Set(),queue=[],controller={getView:()=>view,subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn);}},snapshot=()=>({view:structuredClone(view)});return{controller,listeners,queue,snapshot,emit(next){view=next;for(const fn of [...listeners])fn();},drain(){while(queue.length)queue.shift()();}};};
+ const double=(start={phase:"disconnected",account:null,message:"before"})=>{let view=start;const listeners=new Set(),queue=[],controller={getView:()=>view,subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn);}},snapshot=()=>({view:structuredClone(view)});return{controller,listeners,queue,snapshot,emit(next){view=next;for(const fn of [...listeners])fn();},drain(){while(queue.length)queue.shift()();}};};
  const initial=double(),assessment=kit.watchStage(initial.controller,initial.snapshot,fn=>initial.queue.push(fn));initial.emit({phase:"ready",account:"A"});expect("STAGE_UNOWNED_READY_NOT_PUBLICATION",!assessment.record.progress&&assessment.record.publication===null&&initial.queue.length===0);initial.emit({phase:"connecting",account:null});initial.emit({phase:"assessing",account:"A"});initial.emit({phase:"ready",account:"A"});initial.emit({phase:"ready",account:"A"});expect("STAGE_ASSESSMENT_MARKER_QUEUED",assessment.record.progress&&assessment.record.publication===null&&initial.queue.length===2);initial.drain();expect("STAGE_INITIAL_ASSESSMENT_READY_ACCEPTED",assessment.record.publication.view.phase==="ready");assessment.stop();expect("STAGE_PUBLIC_SUBSCRIPTION_CLEANUP",initial.listeners.size===0);
+ const setup=double({phase:"ready",account:"A"}),setupWatch=kit.watchStage(setup.controller,setup.snapshot,fn=>setup.queue.push(fn));setup.emit({phase:"disconnected",account:null});setup.drain();expect("STAGE_SETUP_TERMINAL_NOT_OWNED",setupWatch.record.terminal===null&&kit.ownedPublication(setupWatch.record)===null);setup.emit({phase:"connecting",account:null});setup.emit({phase:"assessing",account:"A"});setup.drain();expect("STAGE_SETUP_PREFIX_STILL_PENDING_AFTER_PROGRESS",kit.ownedPublication(setupWatch.record)===null);setup.emit({phase:"ready",account:"A"});setup.drain();expect("STAGE_SETUP_ACTUAL_OWNED_READY",kit.ownedPublication(setupWatch.record)?.view.phase==="ready");setupWatch.stop();
+ const acquisition=double({phase:"unavailable",account:"A"}),acquiringWatch=kit.watchStage(acquisition.controller,acquisition.snapshot,fn=>acquisition.queue.push(fn));acquisition.emit({phase:"unavailable",account:null});acquisition.drain();expect("STAGE_ACQUISITION_NULL_NOT_OWNED",acquiringWatch.record.terminal===null&&kit.ownedPublication(acquiringWatch.record)===null);acquisition.emit({phase:"reconciling",account:"B"});acquisition.drain();expect("STAGE_ACQUISITION_PREFIX_STILL_PENDING_AFTER_PROGRESS",kit.ownedPublication(acquiringWatch.record)===null);acquisition.emit({phase:"ready",account:"B"});acquisition.drain();expect("STAGE_ACQUISITION_ACTUAL_OWNED_READY",kit.ownedPublication(acquiringWatch.record)?.view.phase==="ready"&&kit.ownedPublication(acquiringWatch.record).view.account==="B");acquiringWatch.stop();
+ expect("STAGE_OWNED_PUBLICATION_PROGRESS_GATE",kit.ownedPublication({progress:false,publication:{view:{phase:"ready"}},terminal:null})===null);
+ const preLease=double({phase:"ready",account:"A"}),preLeaseWatch=kit.watchStage(preLease.controller,preLease.snapshot,fn=>preLease.queue.push(fn));preLease.emit({phase:"refused",account:"A"});preLease.drain();expect("STAGE_PRELEASE_REFUSAL_SEPARATE_FROM_ASSESSMENT",preLeaseWatch.record.preLease?.view.phase==="refused"&&kit.ownedPublication(preLeaseWatch.record)===null&&kit.preparation(preLeaseWatch.record.preLease.view,{...current,prepare:2},before,{...proof,emittedTerminal:true}).kind==="pre-lease-refusal");preLeaseWatch.stop();
  const coupled=double(),chain=kit.watchStage(coupled.controller,coupled.snapshot,fn=>coupled.queue.push(fn));coupled.emit({phase:"assessing",account:"A"});coupled.emit({phase:"ready",account:"A"});coupled.emit({phase:"building",account:"A"});coupled.drain();expect("STAGE_CONTINUATION_CAPTURES_ACTUAL_BUILDING",chain.record.publication.view.phase==="building");coupled.emit({phase:"review",account:"A"});expect("STAGE_TERMINAL_MARKER_NOT_PREQUEUED",chain.record.terminal===null);coupled.drain();expect("STAGE_OWNED_TERMINAL_ONE_SHOT",chain.record.terminal.view.phase==="review");chain.stop();
  const failed=double(),failure=kit.watchStage(failed.controller,failed.snapshot,fn=>failed.queue.push(fn));failed.emit({phase:"connecting",account:null});failed.emit({phase:"refused",account:null});failed.drain();expect("STAGE_FAILED_ACQUISITION_PUBLIC_OUTCOME",failure.record.failure.view.phase==="refused");failure.stop();
  for(const changed of [false,true]){const input=double(),observer=kit.inputOnce(input.controller,input.snapshot,fn=>input.queue.push(fn));input.emit({phase:"ready",account:"A"});expect("INPUT_ENABLE_ENTRY_NOT_COMPLETION_"+changed,observer.record.observed===null&&!observer.record.sawNull&&input.queue.length===0);input.emit({phase:"ready",account:null});input.emit({phase:"unavailable",account:"B"});input.emit({phase:"unavailable",account:"B"});expect("INPUT_OBSERVATION_QUEUED_ONCE_"+changed,observer.record.observed===null&&input.queue.length===1);input.drain();const record={...observer.record,expected:"A",beforeRewards:[],expectedRewards:changed?["e1B"]:[],rewardReplies:[{value:changed?["e1B"]:[]}]},evidence=kit.inputEvidence(record);expect("INPUT_WRONG_IDENTITY_CAPTURED_"+changed,evidence.progress&&!evidence.accountMatch&&record.observed.view.account==="B");expect("INPUT_EXACT_REWARD_SEMANTICS_"+changed,evidence.hasRewards&&evidence.rewardsMatch&&evidence.changedRewards===changed);expect("INPUT_WRONG_REWARD_REPLY_REJECTED_"+changed,!kit.inputEvidence({...record,expectedRewards:["wrong"]}).rewardsMatch);observer.stop();expect("INPUT_SUBSCRIPTION_CLEANUP_"+changed,input.listeners.size===0);}
  const review={phase:"review",message:"review",stakeAddress:"stakeA",review:{account:"A",poolId:"pool"}},dom={status:"review",address:"stakeA",review:true,confirm:true,codes:["A","pool"],delegate:false,thanks:false};
  expect("DOM_REVIEW_POSITIVE_CARRIER",kit.carrier(review,dom));expect("DOM_REVIEW_WRONG_IDENTITY_REJECTED",!kit.carrier(review,{...dom,codes:["B","pool"]}));expect("DOM_REVIEW_STALE_STATUS_REJECTED",!kit.carrier(review,{...dom,status:"ready"}));expect("DOM_REVIEW_CHANGED_POSITIVE_WITNESS",kit.carrierChanged(review,{...dom,review:false,confirm:false,codes:[]},dom));expect("DOM_IDENTICAL_ONLY_CONSISTENT_AFTER_OBSERVATION",!kit.carrierChanged(review,dom,dom));
+ const unchanged={key:"synthetic-identical",matched:true,carrierChanged:false},changed={key:"synthetic-review",matched:true,carrierChanged:true};expect("DOM_NEGATIVE_UNCHANGED_NONDECIDING",!kit.negativeEvidence(unchanged).deciding&&kit.negativeEvidence(unchanged).designation==="non-deciding consistency observation"&&kit.negativeEvidence(unchanged).projection===unchanged);expect("DOM_NEGATIVE_CHANGED_CARRIER_DECIDING",kit.negativeEvidence(changed).deciding&&kit.negativeEvidence(changed).projection===changed);expect("DOM_NEGATIVE_UNMATCHED_NONDECIDING",!kit.negativeEvidence({...changed,matched:false}).deciding);
  const source=fs.readFileSync(__filename,"utf8"),callers=accountCallerGate(source);responses.push("ACCOUNT_ACTUAL_CALLER_WIRING_GATE");
  const control=(name,start,end,replacement,label)=>{const changed=source.slice(0,start)+replacement+source.slice(end);assert.notEqual(changed,source,"INSTRUMENT_CALLER_CONTROL_APPLIED_"+name);let red=null;try{accountCallerGate(changed);}catch(error){assert.equal(error.code,"ERR_ASSERTION","INSTRUMENT_CALLER_CONTROL_ASSERTION_"+name);red=error.message.split("\n")[0];}assert.equal(red,label,"INSTRUMENT_CALLER_CONTROL_PRIMARY_"+name);controls.push({name,start,end,replacement,source:changed,sha256:sha(changed),redAt:red});responses.push("CALLER_MUTANT_"+name);};
  for(const key of ["eligible-second-click","family-repeat"]){const site=callers.sites.find(site=>site.key===key);control(key,site.start,site.end,"settle()","INSTRUMENT_ACCOUNT_CALLER_LEGACY_SETTLE");}
  control("absolute-prepare-counters",callers.preparation.start,callers.preparation.end,"{}","INSTRUMENT_ACCOUNT_PREPARE_RELATIVE_BASELINE");control("omitted-preaction-subscription",callers.subscription.start,callers.subscription.end,"kit.unwatchedStage","INSTRUMENT_ACCOUNT_STAGE_SUBSCRIPTION");
  control("omitted-current-call-domain-selection",callers.selection.start,callers.selection.end,"false","INSTRUMENT_ACCOUNT_PREPARE_SELECTION_WIRING");
  const grace=callers.inputSites.find(site=>site.key==="grace-cycle");control("omitted-grace-input-subscription",grace.start,grace.end,"Promise.resolve()","INSTRUMENT_ACCOUNT_INPUT_CALLER_INVENTORY");
+ control("reconnect-stage-before-setup",callers.reconnectOrder.start,callers.reconnectOrder.end,callers.reconnectOrder.replacement,"INSTRUMENT_RECONNECT_SETUP_ORDER");control("omitted-owned-publication-selection",callers.ownedSelection.start,callers.ownedSelection.end,"null","INSTRUMENT_ACCOUNT_OWNED_PUBLICATION_WIRING");control("post-show-generic-stage-restored",callers.quietGuard.start,callers.quietGuard.end,callers.quietGuard.replacement,"INSTRUMENT_POST_SHOW_NO_GENERIC_STAGE");control("omitted-negative-projection-binding",callers.negativeProjection.start,callers.negativeProjection.end,"{}","INSTRUMENT_DOM_NEGATIVE_PROJECTION_WIRING");
  return{responses,trace,callers,controls};
 }
 const accountCallerProof=accountCallerGate(fs.readFileSync(__filename,"utf8"));
@@ -478,11 +502,11 @@ async function finishAccountStage(page,record,counts,stage,ms=40000){
   assert.deepEqual(pageReading.watch.errors,[],"INSTRUMENT_PUBLIC_STAGE_CALLBACK_"+stage.key);
   const delta=oracleKit.relative(entries,stage.beforeEntries),watch=pageReading.watch,snapshot=pageReading.snapshot;
   const preparation=oracleKit.preparation(snapshot.view,entries,stage.beforeEntries,{clean:stage.clean,direct:stage.domain==="preparation",before:stage.before.view,
-   emittedTerminal:!!watch.terminal&&watch.terminal.view.phase===snapshot.view.phase,continuation:watch.actionContinuation});
+   emittedTerminal:[watch.terminal,watch.preLease].some(value=>value?.view.phase===snapshot.view.phase),continuation:watch.actionContinuation});
   let outcome=null;
   if(oracleKit.needsPreparation(stage.domain,entries,stage.beforeEntries)){if(preparation.kind!=="pending"&&preparation.kind!=="unclean-baseline")outcome={snapshot,kind:preparation.kind};}
   else if(stage.domain==="failure"){if(watch.failure||watch.input)outcome={snapshot:watch.failure??watch.input,kind:"acquisition-outcome"};}
-  else{const publication=[watch.publication,watch.terminal].find(value=>value&&!oracleKit.busy(value.view));if(publication)outcome={snapshot:publication,kind:"public-publication"};}
+  else{const publication=oracleKit.ownedPublication(watch);if(publication)outcome={snapshot:publication,kind:"public-publication"};}
   return{...pageReading,entries,delta,preparation,outcome};
  },reading=>!!reading.outcome,ms,"OWNED_STAGE_OUTCOME_"+stage.key);
  const value=observed.value;stage.outcome=value.outcome;stage.entries=value.entries;stage.delta=value.delta;stage.watch=value.watch;
@@ -496,12 +520,13 @@ async function projectAccountDom(page,record,snapshot,key,ms=10000){
  }
  const after=await publicSnapshot(page),fields=["phase","message","account","stakeAddress","stakeBalance","stakingStatus","canReassess","review","txId","recovery"];
  const stable=fields.every(field=>JSON.stringify(snapshot.view[field])===JSON.stringify(after.view[field]));
- const changed=!!snapshot.beforeDom&&oracleKit.carrierChanged(snapshot.view,snapshot.beforeDom,dom),result={key,captured:snapshot,dom,after,stable,matched:true,
+ const changed=!!snapshot.beforeDom&&oracleKit.carrierChanged(snapshot.view,snapshot.beforeDom,dom),result={key,captured:snapshot,dom,after,stable,matched:true,carrierChanged:changed,
   claim:changed?"captured outcome has a changed positive DOM carrier":"consistent-after-observation; no new React commit witness"};
  (record.domProjections??=[]).push(result);assert(stable,"INSTRUMENT_PUBLIC_OUTCOME_CHANGED_DURING_DOM_"+key);return result;
 }
-async function retryDomAssertion(page,record,key,assertions,ms=10000){
- const start=performance.now();for(;;){try{await assertions();return;}catch(error){if(error.code!=="ERR_ASSERTION")throw error;if(performance.now()-start>=ms){(record.domAssertionFailures??=[]).push({key,dom:await page.evaluate(accountDomSnapshot),failure:failureText(error)});await assertions();throw error;}await new Promise(resolve=>setTimeout(resolve,20));}}
+async function retryDomAssertion(page,record,key,projection,assertions,ms=10000){
+ const evidence={key,...oracleKit.negativeEvidence(projection),passed:null};(record.domNegativeResults??=[]).push(evidence);
+ const start=performance.now();for(;;){try{await assertions();evidence.passed=true;evidence.dom=await page.evaluate(accountDomSnapshot);return;}catch(error){if(error.code!=="ERR_ASSERTION")throw error;if(performance.now()-start>=ms){Object.assign(evidence,{passed:false,dom:await page.evaluate(accountDomSnapshot),failure:failureText(error)});(record.domAssertionFailures??=[]).push(evidence);await assertions();throw error;}await new Promise(resolve=>setTimeout(resolve,20));}}
 }
 function calibrationBound(kind){const value=calibrations[kind];assert(value,"INSTRUMENT_CALIBRATION_MISSING_"+kind);return oracleKit.bound(value.durationMs);}
 report.chunkIdentitySelfTest=chunkSelfTest;
@@ -622,9 +647,12 @@ async function appliedPoolRefresh(page,record,observer){
  }finally{observer.stop();state.observersRemoved=true;persist();}
 }
 
-async function noInvitation(page,label,record={},beforeDom=null){
- if(label==="REVIEW"){const snapshot=await publicSnapshot(page);snapshot.beforeDom=beforeDom;await projectAccountDom(page,record,snapshot,"invitation-"+label);}
- await retryDomAssertion(page,record,"invitation-"+label,async()=>{
+async function noInvitation(page,label,record,beforeDom=null,projection=null){
+ if(!projection){const snapshot=await publicSnapshot(page);snapshot.beforeDom=beforeDom;
+  if(label==="REVIEW")projection=await projectAccountDom(page,record,snapshot,"invitation-"+label);
+  else{const dom=await page.evaluate(accountDomSnapshot);projection={key:"invitation-"+label,captured:snapshot,dom,matched:oracleKit.carrier(snapshot.view,dom),carrierChanged:false,claim:"consistency observation without an owned action baseline"};(record.domProjections??=[]).push(projection);}
+ }
+ await retryDomAssertion(page,record,"invitation-"+label,projection,async()=>{
   for(const text of ["You’re missing out on staking rewards. Delegate to EASY1 to start staking.","Stake with EASY1 and support Giovanni’s work."])
    assert.equal(await page.locator("#delegate").getByText(text,{exact:true}).count(),0,"NO_INVITATION_"+label);
  });
@@ -977,7 +1005,7 @@ async function main(){
     const statusLine=()=>page.evaluate(()=>document.querySelector('#delegate [role="status"]')?.textContent||"");
     const currentView=()=>page.evaluate(()=>{let fiber=Object.entries(document.getElementById('delegate')).find(([k])=>k.startsWith('__reactFiber$'))[1];for(;fiber;fiber=fiber.return){let state=fiber.memoizedState;while(state){const c=state.memoizedState?.current;if(c?.getView&&c?.approve)return JSON.parse(JSON.stringify(c.getView()));state=state.next;}}throw Error('CONTROLLER_REF_NOT_FOUND');});
     // Exact stop copy and machine reason for the listed pre-send stops, after a fixed settle; the text is asserted before the reason.
-    const stopCopy=async()=>{const expect=fixture.stopCopies[name];if(!expect)return;await page.waitForTimeout(500);const text=await statusLine(),v=await currentView(),storedRecord=await page.evaluate(()=>localStorage.getItem("easy1staking:delegation-recovery")).catch(()=>"UNREADABLE");record.stop={text,phase:v.phase,failureReason:v.failureReason,storedRecord};assert.equal(text,expect.text,"STOP_COPY");assert.equal(v.failureReason,expect.reason,"STOP_REASON");await noInvitation(page,"REFUSED");};
+    const stopCopy=async()=>{const expect=fixture.stopCopies[name];if(!expect)return;await page.waitForTimeout(500);const text=await statusLine(),v=await currentView(),storedRecord=await page.evaluate(()=>localStorage.getItem("easy1staking:delegation-recovery")).catch(()=>"UNREADABLE");record.stop={text,phase:v.phase,failureReason:v.failureReason,storedRecord};assert.equal(text,expect.text,"STOP_COPY");assert.equal(v.failureReason,expect.reason,"STOP_REASON");await noInvitation(page,"REFUSED",record);};
     // Each served-chunk read is handled when created and settled in this case's finally: a mismatch or failed read while active disqualifies the case; one cut off by teardown is counted.
     onResponse=response=>{const u=new URL(response.url());if(u.pathname.startsWith("/_next/static/")&&u.pathname.endsWith(".js")){const read=response.body().then(bytes=>{try{const c=chunkCheck(u.pathname,bytes,path.join(app,".next","static"));if(c.actual!==undefined)report.chunks.push({path:u.pathname,sha256:c.actual,bytes:bytes.length});if(c.failure)record.chunkIdentityFailures.push(c.failure);}catch(error){record.chunkIdentityFailures.push({kind:"identity-error",path:u.pathname,failure:failureText(error)});}},error=>{if(closing)record.chunkReadsAbandonedAtClose++;else{record.chunkReadErrors.push(failureText(error));record.chunkIdentityFailures.push({kind:"read-error",path:u.pathname,failure:failureText(error)});}});read.catch(()=>{});caseReads.push(read);pending.push(read);}};page.on("response",onResponse);
     await page.goto(pageOrigin+"/pool?uri=https%3A%2F%2Finvalid.example");await page.locator('#delegate [role="status"]').waitFor();await page.waitForFunction(()=>document.querySelector('#delegate [role="status"]')?.textContent!=="Preparing wallet controls…");
@@ -1117,14 +1145,14 @@ async function main(){
       await newSameKey(name.endsWith("funded"));const v=await currentView();assert.equal(v.phase,"unavailable","NEW_REVISION_PASSIVE_HARD_OUTDATED");assert.equal(v.failureReason,null,"OUTDATED_NOT_FABRICATED_SOURCE_CODE");assert(v.canReassess,"NEW_REVISION_PASSIVE_HARD_ACTION");assert.equal(record.http.length,n,"NEW_REVISION_SAME_KEY_ZERO_GET");
       const repeated=await runStage("hard-repeat","coupled",()=>action().click());if(name.endsWith("funded")){assert.equal(repeated.view.phase,"review","FUNDED_HARD_NEIGHBOR_REVIEW");await zero("FUNDED_NEIGHBOR",1,1);}else{assert.equal(repeated.view.failureReason,"source:"+code,"REPEATED_HARD_REFUSAL_SPECIFIC");assert.equal(repeated.view.canReassess,false,"REPEATED_HARD_NO_ACTION");await zero("HARD_REPEAT");}await projectAccountDom(page,record,repeated,"hard-repeat");
      }else if(name==="account-guarded-origin"){
-      st.accountFailure="TRANSPORT";const guarded=await runStage("guarded-prepare","preparation",()=>action().click()),v=guarded.view;assert.equal(v.failureReason,"source:TRANSPORT","GUARDED_NORMALIZED_SOURCE_REASON");assert.equal(v.canReassess,false,"GUARDED_SOURCE_STOP_CANNOT_OFFER");await projectAccountDom(page,record,guarded,"guarded-prepare");await noInvitation(page,"GUARDED_REFUSAL");await retryDomAssertion(page,record,"guarded-no-delegate",async()=>assert.equal(await action().count(),0,"GUARDED_SOURCE_STOP_NO_DELEGATE"));await newSameKey();assert.equal((await currentView()).canReassess,false,"GUARDED_NEW_REVISION_STAYS_BLOCKED");await zero("GUARDED_ORIGIN",1,0);
+      st.accountFailure="TRANSPORT";const guarded=await runStage("guarded-prepare","preparation",()=>action().click()),v=guarded.view;assert.equal(v.failureReason,"source:TRANSPORT","GUARDED_NORMALIZED_SOURCE_REASON");assert.equal(v.canReassess,false,"GUARDED_SOURCE_STOP_CANNOT_OFFER");const projection=await projectAccountDom(page,record,guarded,"guarded-prepare");await noInvitation(page,"GUARDED_REFUSAL",record,null,projection);await retryDomAssertion(page,record,"guarded-no-delegate",projection,async()=>assert.equal(await action().count(),0,"GUARDED_SOURCE_STOP_NO_DELEGATE"));await newSameKey();assert.equal((await currentView()).canReassess,false,"GUARDED_NEW_REVISION_STAYS_BLOCKED");await zero("GUARDED_ORIGIN",1,0);
      }else if(name==="account-deliberate-pre-read-pending"){
       const before=await page.evaluate(()=>({enable:window.synthetic.enableCalls,reads:window.synthetic.walletReads})),readEntries=counts().walletRead;
       await page.evaluate(record=>{const s=window.synthetic,c=s.publicController,observer=window.syntheticOracleFactory().readyOnce(c,v=>v.phase==="assessing",()=>{localStorage.setItem("easy1staking:delegation-recovery",JSON.stringify(record));dispatchEvent(new StorageEvent("storage",{key:"easy1staking:delegation-recovery"}));},()=>s.oracleSnapshot());s.sourceOracles.continuations.preReadPending=observer.record;s.oracleCleanups.push(()=>observer.stop());},fixture.otherTabRecord);
       await action().click();record.preReadPendingContinuation=await readyContinuation(page,"preReadPending");assert.deepEqual(await page.evaluate(()=>({enable:window.synthetic.enableCalls,reads:window.synthetic.walletReads})),before,"PRE_READ_PENDING_ZERO_WALLET_RECHECK");assert.equal(counts().walletRead,readEntries,"PRE_READ_PENDING_ZERO_RECHECK_ENTRY");assert.equal(record.preReadPendingContinuation.continuation.view.recovery.status,"pending","PRE_READ_PENDING_RECOVERY_PRIMARY");assert.equal(counts().source,1,"PRE_READ_PENDING_ZERO_NEW_SOURCE");await zero("PRE_READ_PENDING");
      }else if(name==="account-quiet-recover"||name==="account-prepare-fresh"||name==="account-post-show-cancel"){
       st.accountFailure=null;
-      const stage=await beginStage("quiet-chain","coupled");
+      const stage=name==="account-post-show-cancel"?null:await beginStage("quiet-chain","coupled"),beforeDom=stage?.beforeDom??await page.evaluate(accountDomSnapshot);
       if(name!=="account-quiet-recover")await armReadyContinuation(page,name,null,name==="account-post-show-cancel"?"cancel":alternate);
       const started=performance.now();await action().click();let snapshot;
       if(name==="account-post-show-cancel"){
@@ -1134,7 +1162,7 @@ async function main(){
        record.readyContinuation=await readyContinuation(page,name);
        snapshot=await finishStage(stage,calibrationBound("Q"));
       }else snapshot=await finishStage(stage,45000);
-      snapshot.beforeDom=stage.beforeDom;
+      snapshot.beforeDom=beforeDom;
       const ended=performance.now(),v=snapshot.view;record.ownedPrepareOutcome={snapshot,entries:counts(),reviewDom:await confirm().count(),boundMs:name==="account-prepare-fresh"?calibrationBound("Q"):null};
       if(name==="account-quiet-recover"){
        assert.equal(v.phase,"review","DELIBERATE_SAME_CREDENTIAL_REVIEW");assert.equal(counts().source,3,"DELIBERATE_PLUS_LOCKED_FRESH_SOURCE");assert.equal(counts().walletRead,3,"DELIBERATE_AND_LOCKED_RECHECK_ENTRIES_RESPOND");await zero("QUIET_RECOVERY",1,1);
@@ -1142,7 +1170,7 @@ async function main(){
       }else{
        assert.equal(record.readyContinuation.fired,1,"INSTRUMENT_PUBLIC_READY_SWITCH_ONCE");assert.equal(v.phase,"refused","DELIBERATE_CHAIN_NO_STALE_REVIEW");assert.equal(v.failureReason,name==="account-prepare-fresh"?"stop:changed":"stop:cancel-idle","DELIBERATE_CHAIN_EXACT_REFUSAL");
        if(name==="account-prepare-fresh"){assert.equal(v.account,alternate.credential,"PREPARE_COMPLETED_CURRENT_B");assert.equal(counts().prepareCall,1,"PREPARE_TRUE_CALL_ONCE");assert.equal(counts().source,2,"PREPARE_FRESH_SOURCE_EXACT");assert.equal(counts().walletRead,3,"PREPARE_FRESH_RECHECK_EXACT");}
-       assert.equal(v.review,null,"DELIBERATE_CHAIN_NO_REVIEW_OBJECT");await zero("DELIBERATE_CHAIN_GUARD",name==="account-prepare-fresh"?1:0,0);await projectAccountDom(page,record,snapshot,"quiet-refusal");await retryDomAssertion(page,record,"quiet-no-review",async()=>assert.equal(await confirm().count(),0,"DELIBERATE_CHAIN_NO_REVIEW_DOM"));
+       assert.equal(v.review,null,"DELIBERATE_CHAIN_NO_REVIEW_OBJECT");await zero("DELIBERATE_CHAIN_GUARD",name==="account-prepare-fresh"?1:0,0);const projection=await projectAccountDom(page,record,snapshot,"quiet-refusal");await retryDomAssertion(page,record,"quiet-no-review",projection,async()=>assert.equal(await confirm().count(),0,"DELIBERATE_CHAIN_NO_REVIEW_DOM"));
       }
      }else if(name==="account-refresh-grace"||name==="account-grace-expiry"){
       const get=record.http.length;await page.evaluate(()=>{window.synthetic.savedDelegate=[...document.querySelectorAll("#delegate button")].find(x=>x.textContent==="Delegate to EASY1");window.synthetic.savedCopy=[...document.querySelectorAll("#delegate button")].find(x=>x.textContent==="Copy stake address");});
@@ -1170,14 +1198,15 @@ async function main(){
       else{let outcome;if(name==="account-click-eligible"){record.readyContinuation=await readyContinuation(page,name);outcome={...record.readyContinuation.continuation,beforeDom:stage.beforeDom};record.continuationHostEntries=counts();assert.equal(counts().prepareCall,0,"CLICK_CHANGED_FIRST_CLICK_PREPARE_CALL");}else outcome=await finishStage(stage);
        const v=outcome.view;assert.equal(v.stakeAddress,alternate.account,"CLICK_CHANGED_B_CURRENT_IDENTITY");assert.equal(v.stakeBalance,name.endsWith("quiet")||name.endsWith("hard")?null:"2340000","CLICK_CHANGED_B_CURRENT_BALANCE");await zero("CLICK_CHANGED_FIRST_CLICK");
        if(name.endsWith("easy1"))assert.equal(v.stakingStatus,"EASY1","CLICK_CHANGED_EASY1_THANKS");else if(name.endsWith("quiet"))assert(v.canReassess,"CLICK_CHANGED_QUIET_ORIGIN");else if(name.endsWith("hard")){assert.equal(v.failureReason,"source:INELIGIBLE","CLICK_CHANGED_HARD_SPECIFIC");assert.equal(v.canReassess,false,"CLICK_CHANGED_HARD_NO_ACTION");}
-       await projectAccountDom(page,record,outcome,"changed-summary");await retryDomAssertion(page,record,"changed-summary-no-review",async()=>assert.equal(await confirm().count(),0,"CLICK_CHANGED_NO_REVIEW_BEFORE_SECOND"));
-       const before=counts(),refreshed=await refresh();assert.equal(counts().group,before.group,"SUMMARY_COMPLETION_SUPPRESSES_AUTOMATIC_GROUP");assert.equal(counts().source,before.source,"SUMMARY_COMPLETION_REFRESH_ZERO_SOURCE");assert.equal(refreshed.observed.view.stakingStatus,v.stakingStatus,"SUMMARY_REFRESH_STATUS_PRESERVED");await projectAccountDom(page,record,{...refreshed.observed,beforeDom:refreshed.beforeDom},"summary-refresh");
-       if(name.endsWith("eligible")){const second=await runStage("eligible-second-click","preparation",()=>action().click());assert.equal(second.view.phase,"review","CLICK_CHANGED_SECOND_CLICK_REVIEW");assert.equal(second.view.account,alternate.credential,"CLICK_CHANGED_SECOND_CLICK_ACCOUNT");assert(second.view.review?.account===alternate.credential&&second.view.review.poolId===chain.poolId,"CLICK_CHANGED_SECOND_CLICK_REVIEW_OBJECT");await zero("CLICK_CHANGED_SECOND_CLICK",1,1);await projectAccountDom(page,record,second,"eligible-second-review");}else if(name.endsWith("easy1"))await retryDomAssertion(page,record,"easy1-no-delegate",async()=>assert.equal(await action().count(),0,"CLICK_CHANGED_EASY1_NO_DELEGATE"));}
+       const projection=await projectAccountDom(page,record,outcome,"changed-summary");await retryDomAssertion(page,record,"changed-summary-no-review",projection,async()=>assert.equal(await confirm().count(),0,"CLICK_CHANGED_NO_REVIEW_BEFORE_SECOND"));
+       const before=counts(),refreshed=await refresh();assert.equal(counts().group,before.group,"SUMMARY_COMPLETION_SUPPRESSES_AUTOMATIC_GROUP");assert.equal(counts().source,before.source,"SUMMARY_COMPLETION_REFRESH_ZERO_SOURCE");assert.equal(refreshed.observed.view.stakingStatus,v.stakingStatus,"SUMMARY_REFRESH_STATUS_PRESERVED");const refreshProjection=await projectAccountDom(page,record,{...refreshed.observed,beforeDom:refreshed.beforeDom},"summary-refresh");
+       if(name.endsWith("eligible")){const second=await runStage("eligible-second-click","preparation",()=>action().click());assert.equal(second.view.phase,"review","CLICK_CHANGED_SECOND_CLICK_REVIEW");assert.equal(second.view.account,alternate.credential,"CLICK_CHANGED_SECOND_CLICK_ACCOUNT");assert(second.view.review?.account===alternate.credential&&second.view.review.poolId===chain.poolId,"CLICK_CHANGED_SECOND_CLICK_REVIEW_OBJECT");await zero("CLICK_CHANGED_SECOND_CLICK",1,1);await projectAccountDom(page,record,second,"eligible-second-review");}else if(name.endsWith("easy1"))await retryDomAssertion(page,record,"easy1-no-delegate",refreshProjection,async()=>assert.equal(await action().count(),0,"CLICK_CHANGED_EASY1_NO_DELEGATE"));}
      }else if(name.startsWith("account-deliberate-")||name.startsWith("account-connect-replace")||name.startsWith("account-automatic-")&&name!=="account-automatic-cadence"){
       const initialConnect=name.startsWith("account-connect-"),automatic=name.startsWith("account-automatic-"),replacement=name.includes("replace"),exhaust=name.endsWith("exhaust")||name.endsWith("waiting"),deadline=name.endsWith("deadline");
-      const stage=replacement||deadline?initialConnect||automatic||exhaust||deadline?await beginStage("replacement-assessment","assessment"):await beginStage("replacement-prepare","coupled"):null;
       st.accountFailure=null;st.accountHold={};
-      if(initialConnect){await page.getByRole("button",{name:"Disconnect wallet",exact:true}).click();await pickWallet(page);}
+      if(initialConnect)await page.getByRole("button",{name:"Disconnect wallet",exact:true}).click();
+      const stage=replacement||deadline?initialConnect||automatic||exhaust||deadline?await beginStage("replacement-assessment","assessment"):await beginStage("replacement-prepare","coupled"):null;
+      if(initialConnect)await pickWallet(page);
       else if(automatic)await switchWallet("B");else await action().click();
       const h=await held();const before=counts();let boundarySnapshot=null,finalReadRecord=null;
       if(replacement){await refresh();h.release();if(exhaust){st.accountHold={};const next=await held();
@@ -1309,7 +1338,7 @@ async function main(){
     if(name==="presign-179"){
      await page.getByRole("button",{name:"Confirm in wallet"}).click();await page.getByText("Delegation stopped before sending.",{exact:false}).waitFor();assert.equal(await page.evaluate(()=>window.synthetic.signCalls),0,"PRESIGN_179_NO_SIGN");assert.equal(record.posts.length,0);await stopCopy();record.passed=true;console.log("PASS actual /pool "+name);continue;
     }
-    if(name==="double-approval")await page.evaluate(()=>{const c=window.testController,v=c.getView().review;c.approve(v);c.approve(v);});else await page.getByRole("button",{name:"Confirm in wallet"}).click();await page.waitForFunction(()=>window.synthetic.signCalls===1);await noInvitation(page,"SIGNING");
+    if(name==="double-approval")await page.evaluate(()=>{const c=window.testController,v=c.getView().review;c.approve(v);c.approve(v);});else await page.getByRole("button",{name:"Confirm in wallet"}).click();await page.waitForFunction(()=>window.synthetic.signCalls===1);await noInvitation(page,"SIGNING",record);
     if(["account-change","network-change","input-change","registration-change","parameters-change","eligibility-change","same-account-focus"].includes(name)){
      if(name==="account-change")await page.evaluate(()=>window.synthetic.address='01'+'ab'.repeat(28)+window.synthetic.address.slice(58));
      if(name==="network-change")await page.evaluate(()=>window.synthetic.network=0);
@@ -1363,7 +1392,7 @@ async function main(){
      const until=async(fn,ms,label)=>{for(let i=0;i<ms/100&&!fn();i++)await new Promise(r=>setTimeout(r,100));assert(fn(),label);};
      const statusReads=after=>record.http.filter(x=>x.method==="GET"&&x.at>after&&(x.path==="/blocks/latest"||x.path.startsWith("/txs/"+golden.txId))).length;
      async function confirmedState(copy){
-      await noInvitation(page,"CONFIRMED");assert.equal(await stored(),null,"CONFIRMED_RECORD_REMOVED");const text=await statusText();
+      await noInvitation(page,"CONFIRMED",record);assert.equal(await stored(),null,"CONFIRMED_RECORD_REMOVED");const text=await statusText();
       assert.match(text,/^Your delegation transaction was confirmed on chain in block \d+ \(\d+ confirmations?\)\.$/,"CONFIRMED_COPY");assert(text.includes("block "+st.inclusion.height+" "),"CONFIRMED_BLOCK");
       const region=await page.locator('[aria-label="Delegation confirmation"]').innerText();assert(region.includes(chain.stakeKeyHash),"CONFIRMATION_NAMES_CREDENTIAL_A");assert(region.includes(copy),"CONFIRMED_ACCOUNT_STATE");
       assert((await page.locator('#delegate').innerText()).includes(golden.txId),"CONFIRMED_KEEPS_ID");assert.equal(await page.getByText("A prior operation is unresolved",{exact:false}).count(),0,"CONFIRMED_NO_PRIOR_NOTICE");
@@ -2105,7 +2134,7 @@ async function main(){
      assert.deepEqual(foreign.map(x=>x.method+" "+x.path),[],"STATUS_READ_ONLY_NO_BUILD_READS");
      record.statusTrace=st.trace;
     }else{
-     await page.getByText("Submitted to Blockfrost.",{exact:false}).waitFor({timeout:name==="long-consent"?45000:name==="post-reply-timely-hidden"?35000:15000});await noInvitation(page,"SUBMITTED");
+     await page.getByText("Submitted to Blockfrost.",{exact:false}).waitFor({timeout:name==="long-consent"?45000:name==="post-reply-timely-hidden"?35000:15000});await noInvitation(page,"SUBMITTED",record);
      await page.waitForTimeout(1500); // Fixed settle window: a late duplicate dispatch is intercepted asynchronously.
      if(name==="long-consent"){record.realConsentElapsedMs=await page.evaluate(()=>window.synthetic.replyAt-window.synthetic.signAt);assert(record.realConsentElapsedMs>=31000,'CONSENT_MAY_EXCEED_30_SECONDS');}assert.equal(record.posts.length,1,"ONE_POST");assert.equal(await page.evaluate(()=>window.synthetic.submitDispatches),1,"ONE_DISPATCH");assert.equal(await page.evaluate(()=>window.synthetic.signCalls),1);const retained=await page.evaluate(()=>JSON.parse(localStorage.getItem("easy1staking:delegation-recovery")));assert.equal(retained.txId,record.signatures[0].txId);assert.equal(retained.stage,"submitted");record.recovery=retained;
      if(name==="origin-recovery"){await page.reload();await page.getByText('A prior operation is unresolved',{exact:false}).waitFor();assert.equal(await page.getByRole('button',{name:'Connect wallet'}).count(),0);assert.equal(record.posts.length,1);}
