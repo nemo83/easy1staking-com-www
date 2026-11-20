@@ -11,6 +11,10 @@ import { GuardError } from "./types";
 import type { AcceptedTransaction, Review } from "./types";
 import { DISMISSAL_COPY, RETRY_COPY, SUBMIT_COPY, failureCode, failureMessage } from "./messages";
 import { REPORT_BODY_LIMIT, reportedValidationError } from "./submit-reply";
+import { stakeBech32 } from "./source-cbor";
+import { DELEGATION_RECORD_KEY } from "./coordination";
+import type { WalletBinding } from "./wallet-codec";
+import type { SourceCode } from "./provider-json";
 import type { FailureKind, StopReason } from "./messages";
 
 const clock = Date.now, invoke = Reflect.apply;
@@ -48,10 +52,14 @@ export interface DelegationDismissed {
 export type RetryReason = "SENT" | "UNKNOWN" | "STATUS" | "EASY1" | "EXPIRED" | "STOPPED" | "BUSY" | "CHANGED";
 export interface DelegationView {
   readonly phase: "disconnected" | "connecting" | "assessing" | "ready" | "building" | "review" | "signing" | "checking" | "submitting" | "submitted" | "unknown" | "already-EASY1" | "refused" |
-    "confirmed" | "check-later" | "inconsistent" | "changed" | "other-pending" | "expired-unseen" | "dismissed";
+    "confirmed" | "check-later" | "inconsistent" | "changed" | "other-pending" | "expired-unseen" | "dismissed" | "unavailable" | "reconciling" | "waiting";
   readonly message: string;
   readonly walletId: string | null;
   readonly account: string | null;
+  readonly stakeAddress: string | null;
+  readonly stakeBalance: string | null;
+  readonly stakingStatus: "undelegated" | "other-pool" | "EASY1" | null;
+  readonly canReassess: boolean;
   readonly review: DelegationReview | null;
   readonly txId: string | null;
   readonly recovery: RecoveryState;
@@ -81,6 +89,21 @@ export interface DelegationView {
 class FlowFailure extends Error { constructor(readonly sourceCode: unknown = null) { super(); } }
 /** Blockfrost reported a validation error for a first attempt's bytes (submit-reply.ts); thrown only by transmit's first-attempt 400 path. */
 class ValidationReported extends Error {}
+/** Only a non-operation source stage may discard a replaced observation and restart. */
+class ObservationReplaced extends Error {}
+interface AccountTag { readonly walletId: string; readonly revision: number; readonly credential: string; readonly binding: WalletBinding }
+interface AccountSummary extends AccountTag {
+  readonly stakingStatus: DelegationView["stakingStatus"]; readonly stakeBalance: string | null;
+  readonly origin: "passive" | "summary" | "deliberate" | "guarded"; readonly code: SourceCode | null;
+}
+interface QuietAccount extends AccountTag { readonly origin: "passive" | "summary" | "outdated" }
+interface AccountWork {
+  readonly kind: "connect" | "deliberate" | "automatic"; readonly token: number; readonly walletId: string;
+  readonly abort: AbortController; stage: "wallet" | "source"; revision: number; credential: string;
+  sourceAbort: AbortController | null; deadline: number; expired: boolean;
+}
+const QUIET_CODES: readonly SourceCode[] = ["TRANSPORT", "AUTHORIZATION", "QUOTA", "NOT_FOUND", "TIMEOUT", "STALE", "COHERENCE", "RESPONSE", "JSON", "LIMIT", "INPUT"];
+const ACCOUNT_GRACE_MS = 10000, ACCOUNT_GROUP_MS = 35000, ACCOUNT_CADENCE_MS = 60000;
 interface Operation {
   readonly abort: AbortController;
   readonly revision: number;
@@ -154,6 +177,156 @@ export function createDelegationController(projectId: string) {
   const expiredIds = new Set<string>();
   // W7 deliberate retry: the retained bytes (dropped on every invalidating event) and the last retry's ending.
   let retained: Retained | null = null, retryReason: RetryReason | null = null;
+  let validated: AccountTag | null = null, summary: AccountSummary | null = null, quiet: QuietAccount | null = null;
+  let accountWork: AccountWork | null = null, acceptedAccount: string | null = null, lastAutomatic = -Infinity;
+  let graceUntil = 0, graceTimer: ReturnType<typeof setTimeout> | undefined, graceExpired = false;
+  let previousAccount: { credential: string; summary: AccountSummary | null; guarded: boolean } | null = null, guardedAccount = false;
+  let seenRevision = owner.getState().revision, seenWallet = owner.getState().walletId;
+  function key(tag: AccountTag): string { return tag.walletId + ":" + tag.revision + ":" + tag.credential; }
+  function tag(): AccountTag | null {
+    const state = owner.getState();
+    return state.phase === "observed" && state.walletId !== null && state.observation && owner.hasCurrentHandle() ?
+      Object.freeze({ walletId: state.walletId, revision: state.revision, credential: state.observation.binding.stakeKeyHash, binding: state.observation.binding }) : null;
+  }
+  function matches(value: AccountTag | null, current: AccountTag | null): boolean { return value !== null && current !== null && key(value) === key(current); }
+  function presentation(): AccountTag | null {
+    const current = tag(); if (current) return current;
+    const state = owner.getState();
+    return state.phase === "acquiring" && validated && state.walletId === validated.walletId && state.revision === validated.revision &&
+      !graceExpired && clock() < graceUntil ? validated : null;
+  }
+  function clearGrace(): void { if (graceTimer !== undefined) clearTimeout(graceTimer); graceTimer = undefined; graceUntil = 0; graceExpired = false; }
+  function quietCurrent(): boolean {
+    return !disposed && !operation && !status && !offer && !connecting && accountWork === null && recovery().status === "absent" && matches(quiet, presentation());
+  }
+  function policy(current: AccountTag | null = tag()): void {
+    summary = null; failureReason = null; guardedAccount = false;
+    quiet = current ? Object.freeze({ ...current, origin: "outdated" }) : null;
+    show(current ? "unavailable" : "waiting", current ? "Not available" : "Waiting for current wallet details.");
+  }
+  function invalidateAccount(usable = false): void {
+    const hadQuiet = quiet !== null;
+    quiet = null;
+    const work = accountWork;
+    if (work) { accountWork = null; serial++; work.abort.abort(); work.sourceAbort?.abort(); if (connecting === work.token) connecting = null; }
+    if (usable && (work || hadQuiet) && !operation && !status && !offer) {
+      const prior = recovery();
+      if (prior.status === "absent") policy();
+      else if (prior.status === "pending") show("other-pending", OTHER_PENDING);
+    }
+  }
+  function workCurrent(work: AccountWork, observation = false): boolean {
+    const state = owner.getState();
+    return !disposed && accountWork === work && serial === work.token && !work.abort.signal.aborted && state.walletId === work.walletId &&
+      !operation && !status && !offer && recovery().status === "absent" &&
+      (work.stage === "wallet" || state.revision === work.revision && (!observation || tag()?.credential === work.credential));
+  }
+  function remember(result: Exclude<ChainAssessment, { status: "refused" }>, origin: AccountSummary["origin"]): void {
+    const current = tag(); if (!current) return;
+    validated = current; quiet = null; guardedAccount = origin === "guarded";
+    summary = Object.freeze({ ...current, origin, code: null, stakeBalance: result.display.stakeBalance,
+      stakingStatus: result.status === "already-EASY1" ? "EASY1" : result.context.currentPoolHash === null ? "undelegated" : "other-pool" });
+  }
+  function publish(result: ChainAssessment, origin: AccountSummary["origin"]): void {
+    const current = tag(); if (!current) return;
+    acceptedAccount = key(current); previousAccount = null; guardedAccount = origin === "guarded";
+    if (result.status !== "refused") {
+      remember(result, origin); failureReason = null;
+      show(result.status, result.status === "already-EASY1" ? "This account already delegates to EASY1. No transaction is needed." : "Current account and EASY1 eligibility checked. Build a stake-only review when ready.");
+    } else {
+      summary = Object.freeze({ ...current, origin, code: result.code, stakingStatus: null, stakeBalance: null });
+      const text = failure("source", result.code);
+      if ((origin === "passive" || origin === "summary") && QUIET_CODES.includes(result.code)) {
+        quiet = Object.freeze({ ...current, origin }); show("unavailable", "Not available");
+      } else { quiet = null; show("refused", text); }
+    }
+  }
+  function beginAccount(kind: AccountWork["kind"], walletId: string, stage: AccountWork["stage"]): AccountWork {
+    invalidateAccount();
+    const work: AccountWork = { kind, walletId, stage, token: ++serial, abort: new AbortController(), revision: owner.getState().revision,
+      credential: "", sourceAbort: null, deadline: 0, expired: false };
+    accountWork = work; if (kind !== "automatic") connecting = work.token; return work;
+  }
+  function endAccount(work: AccountWork): void {
+    if (accountWork === work) accountWork = null;
+    if (connecting === work.token) connecting = null;
+  }
+  function waitObservation(work: AccountWork): Promise<boolean> {
+    if (!workCurrent(work) || work.expired) return Promise.resolve(false);
+    if (tag()?.credential === work.credential) return Promise.resolve(true);
+    return new Promise(resolve => {
+      let settled = false;
+      const finish = (value: boolean) => { if (settled) return; settled = true; unsubscribe(); clearTimeout(timer); work.abort.signal.removeEventListener("abort", changed); resolve(value); };
+      const changed = () => { if (!workCurrent(work) || work.expired) finish(false); else if (tag()?.credential === work.credential) finish(true); };
+      const unsubscribe = owner.subscribe(changed), timer = setTimeout(() => finish(false), Math.max(0, work.deadline - clock()));
+      work.abort.signal.addEventListener("abort", changed, { once: true }); changed();
+    });
+  }
+  async function accountSource(work: AccountWork): Promise<ChainAssessment | null> {
+    work.stage = "source"; work.deadline = clock() + ACCOUNT_GROUP_MS;
+    const deadline = setTimeout(() => { work.expired = true; work.sourceAbort?.abort(); emit(); }, ACCOUNT_GROUP_MS);
+    try {
+      for (let attempt = 0; attempt < 2 && workCurrent(work); attempt++) {
+        if (!await waitObservation(work) || !workCurrent(work, true) || work.expired || clock() >= work.deadline) return null;
+        work.sourceAbort = new AbortController();
+        const stop = () => work.sourceAbort?.abort(); work.abort.signal.addEventListener("abort", stop, { once: true });
+        try {
+          const result = await source(undefined, undefined, work);
+          if (!workCurrent(work, true) || work.expired || clock() >= work.deadline) return null;
+          return result;
+        } catch (error) {
+          if (!(error instanceof ObservationReplaced) || !workCurrent(work) || work.expired) throw error;
+        } finally { work.abort.signal.removeEventListener("abort", stop); work.sourceAbort.abort(); work.sourceAbort = null; }
+      }
+      return null;
+    } finally { clearTimeout(deadline); }
+  }
+  function fallback(work: AccountWork): void {
+    if (!workCurrent(work)) return;
+    const current = tag(); if (current && current.credential !== work.credential) return;
+    acceptedAccount = work.walletId + ":" + work.revision + ":" + work.credential;
+    endAccount(work); policy(current);
+  }
+  async function reconcile(current: AccountTag): Promise<void> {
+    if (clock() - lastAutomatic < ACCOUNT_CADENCE_MS || acceptedAccount === key(current)) { policy(current); return; }
+    lastAutomatic = clock(); const work = beginAccount("automatic", current.walletId, "source");
+    work.revision = current.revision; work.credential = current.credential;
+    show("reconciling", "Checking staking details…");
+    try { const result = await accountSource(work); if (!workCurrent(work, true)) { fallback(work); return; } if (result) publish(result, "passive"); else fallback(work); }
+    catch { fallback(work); }
+    finally { endAccount(work); emit(); }
+  }
+  async function reassess(): Promise<void> {
+    const click = presentation();
+    if (!click || !quietCurrent()) return;
+    const work = beginAccount("deliberate", click.walletId, "wallet");
+    failureReason = null; show("assessing", "Checking current account, inputs and EASY1 eligibility.");
+    try {
+      if (!workCurrent(work)) return;
+      await tracked(owner.recheck()); if (!workCurrent(work)) return;
+      observed(); const current = tag(); if (!current) return;
+      work.revision = current.revision; work.credential = current.credential;
+      const result = await accountSource(work);
+      if (!workCurrent(work, true)) { fallback(work); return; }
+      if (!result) { fallback(work); return; }
+      if (current.credential !== click.credential) { publish(result, "summary"); return; }
+      if (result.status !== "ready") { publish(result, "deliberate"); return; }
+      const observation = owner.getState().observation;
+      const final = () => !disposed && serial === work.token && !work.abort.signal.aborted && owner.getState().walletId === work.walletId &&
+        owner.getState().revision === work.revision && tag()?.credential === click.credential && owner.getState().observation === observation &&
+        !operation && !status && !offer && recovery().status === "absent";
+      if (!workCurrent(work, true) || !final()) return;
+      remember(result, "deliberate"); acceptedAccount = key(current); previousAccount = null; failureReason = null;
+      show("ready", "Current account and EASY1 eligibility checked. Build a stake-only review when ready.");
+      if (!workCurrent(work, true) || !final()) return;
+      endAccount(work);
+      if (accountWork !== null || connecting !== null || !final()) return;
+      void prepare();
+    } catch {
+      if (!workCurrent(work)) return;
+      show("refused", failure("wallet", owner.getState().error));
+    } finally { endAccount(work); emit(); }
+  }
   const fail = (): never => { throw new FlowFailure(); };
   function recovery(): RecoveryState { return coordinator.getState(); }
   /** Counts a wallet call this page started (connect, an operation's recheck, a signature) until it settles; background refreshes are not counted. */
@@ -189,7 +362,10 @@ export function createDelegationController(projectId: string) {
     const origin = window.location.origin;
     const browse = coordinationReady && !disposed && phase === "disconnected" && !operation && state.walletId === null && prior.status === "absent" &&
       (origin === "https://easy1staking.com" || origin === "https://preview.easy1staking.com");
+    const personal = presentation(), assessed = matches(summary, personal) ? summary : null;
     return Object.freeze({ phase, message, walletId: state.walletId, account: state.observation?.binding.stakeKeyHash ?? null,
+      stakeAddress: personal ? stakeBech32(personal.credential) : null, stakeBalance: assessed?.stakeBalance ?? null,
+      stakingStatus: assessed?.stakingStatus ?? null, canReassess: quietCurrent(),
       review, txId: active, recovery: prior,
       walletBrowseHref: browse ? "web+cardano://browse/v1?uri=" + encodeURIComponent(origin + "/pool") : null,
       statusRunning: status !== null, statusUntil: status?.deadline ?? null, confirmation: resolved !== null && resolved.txId === active ? resolved : null, statusReason,
@@ -204,6 +380,7 @@ export function createDelegationController(projectId: string) {
   }
   /** Stops any connect or operation in flight. The reason is latched on the operation; the first one wins. */
   function halt(reason: StopReason): void {
+    invalidateAccount(); guardedAccount = true;
     serial++;
     const op = operation;
     if (op) { if (op.stop === null) op.stop = reason; op.abort.abort(); op.approval?.decide(false); }
@@ -216,12 +393,51 @@ export function createDelegationController(projectId: string) {
   owner.subscribe(() => {
     const state = owner.getState();
     if (retained && state.revision !== retained.revision) retained = null;
+    const changed = state.revision !== seenRevision || state.walletId !== seenWallet;
+    if (changed) {
+      previousAccount = validated ? { credential: validated.credential, summary, guarded: guardedAccount } : previousAccount;
+      seenRevision = state.revision; seenWallet = state.walletId; validated = null; summary = null; quiet = null; acceptedAccount = null; clearGrace();
+      if (accountWork?.stage === "source") invalidateAccount();
+    }
+    const current = tag();
+    if (current) { validated = current; clearGrace(); }
+    else if (state.phase === "acquiring" && validated && !graceUntil) {
+      graceUntil = clock() + ACCOUNT_GRACE_MS;
+      graceTimer = setTimeout(() => { graceExpired = true; graceTimer = undefined;
+        if (!accountWork && !operation && !status && !offer && recovery().status === "absent" && owner.getState().phase === "acquiring")
+          show("waiting", "Waiting for current wallet details."); else emit();
+      }, ACCOUNT_GRACE_MS);
+    }
     if (operation && state.revision !== operation.revision) halt("changed");
-    else if (!operation && state.phase === "failed") show("refused", "The wallet changed or became unavailable. Reconnect to assess again.");
-    else emit();
+    else if (!operation && state.phase === "failed") {
+      validated = null; summary = null; quiet = null; previousAccount = null; guardedAccount = true; clearGrace();
+      if (accountWork?.stage === "source") invalidateAccount();
+      show("refused", "The wallet changed or became unavailable. Reconnect to assess again.");
+    } else if (state.phase === "disconnected" || state.phase === "disposed") {
+      validated = null; summary = null; quiet = null; previousAccount = null; clearGrace(); emit();
+    } else if (!accountWork && !connecting && !operation && !status && !offer && !review && !RESULT_PHASES.includes(phase) && recovery().status === "absent" && current) {
+      const previous = previousAccount; previousAccount = null;
+      if (previous) {
+        if (previous.credential === current.credential) {
+          const hard = previous.summary?.code;
+          if (previous.guarded || hard && !QUIET_CODES.includes(hard) && !((hard === "NO_FUNDS" || hard === "INELIGIBLE") &&
+            (previous.summary?.origin === "passive" || previous.summary?.origin === "summary"))) {
+            if (previous.summary) summary = Object.freeze({ ...previous.summary, ...current, stakingStatus: null, stakeBalance: null });
+            emit();
+          }
+          else policy(current);
+        } else void reconcile(current);
+      } else if (phase === "waiting") {
+        if (matches(summary, current)) {
+          const known = summary!.stakingStatus; show(known === "EASY1" ? "already-EASY1" : known ? "ready" : "unavailable",
+            known === "EASY1" ? "This account already delegates to EASY1. No transaction is needed." : known ? "Current account and EASY1 eligibility checked. Build a stake-only review when ready." : "Not available");
+        } else if (acceptedAccount === key(current)) policy(current); else emit();
+      } else emit();
+    } else emit();
   });
   owner.attachBrowser(window, document);
-  const onStorage = () => {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === DELEGATION_RECORD_KEY || event.key === null) invalidateAccount(true);
     // Another tab's pending record for a different ID supersedes this page's last ID, and any confirmation it holds.
     const prior = recovery();
     if (retained && (prior.status !== "pending" || prior.txId !== retained.txId)) retained = null;
@@ -242,37 +458,44 @@ export function createDelegationController(projectId: string) {
     if (state.phase !== "observed" || !owner.hasCurrentHandle() || !state.observation) fail();
     return state;
   }
-  async function source(op?: Operation, prior?: Ready): Promise<ChainAssessment> {
+  async function source(op?: Operation, prior?: Ready, work?: AccountWork): Promise<ChainAssessment> {
     const state = observed(op);
-    const result = await assessChainContext(state, projectId, { signal: op?.abort.signal,
+    const result = await assessChainContext(state, projectId, { signal: op?.abort.signal ?? work?.sourceAbort?.signal,
       prior: prior ? { constructionTip: prior.context.constructionTip, currentTip: prior.context.currentTip, identity: prior.provenance.identity } : undefined });
     if (op) current(op);
-    if (owner.getState().revision !== state.revision || owner.getState().observation !== state.observation) fail();
+    if (owner.getState().revision !== state.revision) fail();
+    if (owner.getState().observation !== state.observation) {
+      if (!op && work && workCurrent(work)) throw new ObservationReplaced();
+      fail();
+    }
     return result;
   }
   function ready(result: ChainAssessment): Ready {
+    if (result.status !== "refused") remember(result, "guarded");
     if (result.status === "already-EASY1") { show("already-EASY1", "This account already delegates to EASY1. No transaction is needed."); fail(); }
     if (result.status === "ready") return result;
     throw new FlowFailure(result.status === "refused" ? result.code : null);
   }
   async function connect(id: string): Promise<void> {
+    invalidateAccount();
     if (disposed || operation) return;
-    const token = ++serial; review = null; failureReason = null; walletDisconnected = false; connecting = token;
+    const work = beginAccount("connect", id, "wallet"), token = work.token;
+    review = null; failureReason = null; walletDisconnected = false; summary = null; validated = null; previousAccount = null; guardedAccount = false;
     show("connecting", "Confirm the connection in your chosen wallet.");
     try {
-      await tracked(owner.connect(id)); if (disposed || serial !== token) return;
-      observed(); show("assessing", "Checking current account, inputs and EASY1 eligibility.");
-      const result = await source(); if (disposed || serial !== token) return;
-      if (result.status === "already-EASY1") show("already-EASY1", "This account already delegates to EASY1. No transaction is needed.");
-      else if (result.status === "ready") show("ready", "Current account and EASY1 eligibility checked. Build a stake-only review when ready.");
-      else show("refused", failure("source", result.code));
+      await tracked(owner.connect(id)); if (!workCurrent(work)) return;
+      observed(); const current = tag(); if (!current) return;
+      work.revision = current.revision; work.credential = current.credential;
+      show("assessing", "Checking current account, inputs and EASY1 eligibility.");
+      const result = await accountSource(work); if (!workCurrent(work, true)) { fallback(work); return; }
+      if (result) publish(result, "passive"); else fallback(work);
     } catch {
-      if (disposed || serial !== token) return;
+      if (disposed || serial !== token || work.abort.signal.aborted) return;
       let code: unknown = null;
       try { code = owner.getState().error; } catch { code = null; }
       show("refused", failure("wallet", code));
     }
-    finally { if (connecting === token) connecting = null; }
+    finally { endAccount(work); emit(); }
   }
   async function fresh(op: Operation, previous?: Ready): Promise<Ready> {
     await tracked(owner.recheck()); current(op);
@@ -381,6 +604,7 @@ export function createDelegationController(projectId: string) {
     }
   }
   async function prepare(): Promise<void> {
+    invalidateAccount(true); guardedAccount = true;
     if (disposed || operation || phase !== "ready") return;
     const op: Operation = { abort: new AbortController(), revision: owner.getState().revision, approval: null, attempted: false, txId: null, dispatchedAt: null, stop: null };
     operation = op; review = null; failureReason = null;
@@ -434,6 +658,7 @@ export function createDelegationController(projectId: string) {
     show("check-later", reportedIds.has(id) && !witnessedIds.has(id) && !spentIds.has(id) ? SUBMIT_COPY.reported : APOLOGY);
   }
   function startStatus(id: string, deadline: number | null): void {
+    invalidateAccount(true);
     if (disposed || status || operation) return;
     const prior = recovery(); if (prior.status !== "pending" || prior.txId !== id) return;
     // The automatic budget already ended (for example a tab suspended past dispatch + 180 s): apologise now, without a check.
@@ -516,6 +741,7 @@ export function createDelegationController(projectId: string) {
   }
   /** One deliberate bounded check, also after a reload; there is no automatic poll on reload. */
   async function checkStatus(): Promise<void> {
+    invalidateAccount(true);
     const prior = recovery();
     if (prior.status === "pending" && prior.txId) { if (!disposed && !status && !operation) withdraw(); startStatus(prior.txId, null); }
   }
@@ -527,17 +753,20 @@ export function createDelegationController(projectId: string) {
     coordinator.endStatus(o.generation);
   }
   function openDismissal(view: DelegationDismissal): void {
+    invalidateAccount(true);
     if (disposed || !offer || view !== dismissal || view.stage !== "offered") return;
     dismissal = Object.freeze<DelegationDismissal>({ ...view, stage: "open" }); emit();
   }
   /** The keep action, also during the confirm recheck, whose late result then has no effect. */
   function closeDismissal(view: DelegationDismissal): void {
+    invalidateAccount(true);
     if (disposed || !offer || view !== dismissal) return;
     withdraw(); statusReason = "dismiss:KEPT"; show("check-later", failureMessage("recovery", "dismiss-kept"));
   }
   /** The typed attestation plus a distinct Confirm: one recheck under a new lease; only a fresh, eligible resolution for the same record removes it.
    * It never calls the wallet, builds, signs or posts. */
   async function confirmDismissal(view: DelegationDismissal, attestation: unknown): Promise<void> {
+    invalidateAccount(true);
     const o = offer;
     if (disposed || !o || view !== dismissal || view.stage !== "open" || o.used || typeof attestation !== "string" || attestation !== DISMISSAL_COPY.attestationPhrase) return;
     o.used = true; dismissal = Object.freeze<DelegationDismissal>({ ...view, stage: "confirming" });
@@ -614,6 +843,7 @@ export function createDelegationController(projectId: string) {
   /** W7 deliberate retry: the identical signed bytes for the same ID, once per click, under the origin lock and against the exact record
    * this page wrote. It never rebuilds, re-signs, writes the record or runs automatically. */
   async function retry(): Promise<void> {
+    invalidateAccount(true);
     if (!retryable()) return;
     const kept = retained!;
     const clickAt = clock(), retryDeadline = clickAt + 30000;
@@ -652,11 +882,13 @@ export function createDelegationController(projectId: string) {
     if (op.attempted && op.dispatchedAt !== null) startStatus(kept.txId, op.dispatchedAt + 180000);
   }
   function approve(display: DelegationReview): void {
+    invalidateAccount(true);
     const op = operation;
     if (!op || phase !== "review" || op.approval?.view !== display || review !== display || op.abort.signal.aborted) return;
     const decision = op.approval; op.approval = null; phase = "checking"; decision.decide(true);
   }
   function disconnect(): void {
+    invalidateAccount(true);
     retained = null;
     // A connect or operation in flight is cancelled as by Cancel here; an idle transaction result keeps its phase and message.
     const inFlight = operation !== null || connecting !== null, kept = inFlight || RESULT_PHASES.includes(phase);
@@ -665,9 +897,10 @@ export function createDelegationController(projectId: string) {
     if (kept) { walletDisconnected = true; emit(); } else { walletDisconnected = false; show("disconnected", "Choose a wallet to connect."); }
   }
   function dispose(): void {
+    invalidateAccount(true);
     if (disposed) return; cancel(); disposed = true; retained = null; withdraw(); status?.abort.abort(); status = null;
     window.removeEventListener("storage", onStorage); owner.dispose(); coordinator.dispose(); listeners.clear();
   }
-  return Object.freeze({ getView: view, connect, prepare, approve, cancel, disconnect, dispose, checkStatus, openDismissal, closeDismissal, confirmDismissal, retry,
+  return Object.freeze({ getView: view, connect, reassess, prepare, approve, cancel, disconnect, dispose, checkStatus, openDismissal, closeDismissal, confirmDismissal, retry,
     subscribe(listener: () => void): () => void { listeners.add(listener); return () => { listeners.delete(listener); }; } });
 }

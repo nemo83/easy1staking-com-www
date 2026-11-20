@@ -100,6 +100,54 @@ test("actual accepted wallet-session produces the consumed immutable observation
   await session.connect("synthetic"); assert.equal(session.getState().phase, "observed"); s.state = session.getState(); const result = await ready(s); assert.equal(result.context.registration, "registered"); guard.validateBeforeSigning(builder.buildStakeTransaction(result.context).review, result.context); session.dispose();
 });
 
+// Display amounts never enter the context or provenance that authorize a transaction.
+for (const [label, value, expected] of [
+  ["whole", "1000000", "1000000"], ["zero", "0", "0"], ["fraction", "1230000", "1230000"],
+  ["above-number-precision", "9007199254740993", "9007199254740993"], ["maximum", "45000000000000000", "45000000000000000"],
+  ["missing", undefined, null], ["null", null, null], ["number", 1000000, null], ["negative", "-1", null],
+  ["signed", "+1", null], ["exponent", "1e6", null], ["leading-zero", "01", null], ["fractional", "1.0", null],
+  ["empty", "", null], ["whitespace", " 1", null], ["over-maximum", "45000000000000001", null], ["excessive", "9".repeat(1000), null],
+]) test("display projection " + label + " is exact and cannot change readiness or transaction authority", async () => {
+  const baseline = await ready(), s = scenario();
+  if (value !== undefined) accountRow(s).controlled_amount = value;
+  accountRow(s).withdrawable_amount = "7000000";
+  const r = await ready(s);
+  assert.deepEqual(r.display, { stakeBalance: expected }, "DISPLAY_AMOUNT_EXACT_NO_REWARD_SUM " + label);
+  assert(Object.isFrozen(r.display), "DISPLAY_PROJECTION_IMMUTABLE");
+  assert.deepEqual(r.context, baseline.context, "DISPLAY_OUTSIDE_CONTEXT");
+  assert.deepEqual(r.provenance, baseline.provenance, "DISPLAY_OUTSIDE_PROVENANCE");
+  const built = issued(r), original = issued(baseline);
+  assert.equal(built.review.bodyHex, original.review.bodyHex, "DISPLAY_UNCHANGED_BODY");
+  assert.equal(built.review.txId, original.review.txId, "DISPLAY_UNCHANGED_ID");
+});
+test("display projection chooses accountEnd and amount-only brackets and prior changes preserve authority", async () => {
+  const s = scenario(); accountRow(s).controlled_amount = "1000000"; accountRow(s).withdrawable_amount = "7000000";
+  s.onCall = (p, n) => { if (p === "/accounts/" + account && n === 2) accountRow(s).controlled_amount = "9007199254740993"; };
+  const first = await assess(s); assert.equal(first.status, "ready", "DISPLAY_AMOUNT_BRACKET_CANNOT_VETO");
+  assert.deepEqual(first.display, { stakeBalance: "9007199254740993" }, "DISPLAY_ACCOUNT_END_SELECTION");
+  const built = issued(first); s.onCall = null; accountRow(s).controlled_amount = "45000000000000000";
+  const next = await assess(s, { prior: { constructionTip: first.context.constructionTip, currentTip: first.context.currentTip, identity: first.provenance.identity } }); assert.equal(next.status, "ready", "DISPLAY_AMOUNT_PRIOR_CANNOT_VETO");
+  assert.deepEqual(next.display, { stakeBalance: "45000000000000000" }, "DISPLAY_PRIOR_AMOUNT_CHANGE_ACCEPTED");
+  assert.deepEqual(next.context, first.context, "DISPLAY_BRACKET_PRIOR_OUTSIDE_CONTEXT");
+  assert.deepEqual(next.provenance, first.provenance, "DISPLAY_BRACKET_PRIOR_OUTSIDE_PROVENANCE");
+  guard.validateBeforeSigning(built.review, next.context);
+  assert.equal(issued(next).review.bodyHex, built.review.bodyHex, "DISPLAY_BRACKET_PRIOR_UNCHANGED_BYTES");
+});
+for (const value of ["0", "1230000", "45000000000000000", undefined, "01"]) test("already-EASY1 display projection " + String(value), async () => {
+  const s = scenario(); delegation(s, fixture.poolId, true);
+  if (value !== undefined) accountRow(s).controlled_amount = value;
+  accountRow(s).withdrawable_amount = "7000000";
+  const r = await assess(s);
+  assert.equal(r.status, "already-EASY1", "DISPLAY_EASY1_CORROBORATED");
+  assert.deepEqual(r.display, { stakeBalance: value === undefined || value === "01" ? null : value }, "DISPLAY_EASY1_EXACT_NO_REWARD_SUM");
+  assert(Object.isFrozen(r.display), "DISPLAY_EASY1_IMMUTABLE"); assert.equal(r.context, undefined);
+});
+test("EASY1 history with uncorroborated inputs cannot publish display or thanks", async () => {
+  const s = scenario(); delegation(s, fixture.poolId, true); accountRow(s).controlled_amount = "1000000";
+  s.routes.set("/addresses/" + address + "/utxos", []);
+  const r = await assess(s); assert.equal(r.status, "refused", "DISPLAY_INPUT_BEFORE_THANKS");
+  assert.equal(r.code, "INPUT"); assert.equal(r.display, undefined, "DISPLAY_NO_UNCORROBORATED_PROJECTION");
+});
 test("known already-EASY1 returns acknowledgment without GuardContext", async () => { const s = scenario(); delegation(s, fixture.poolId, true); const r = await assess(s); assert.equal(r.status, "already-EASY1", json.canonical(r)); assert.equal(r.context, undefined); });
 test("combined same-index certificate histories are legitimate", async () => { const s = scenario(); delegation(s, raw.poolBech32(fixture.otherHash), true); assert.equal((await ready(s)).context.currentPoolHash, fixture.otherHash); });
 test("future effective pool parameter update cancels previous retirement immediately", async () => { const s = scenario(); retirement(s, true); await ready(s); });

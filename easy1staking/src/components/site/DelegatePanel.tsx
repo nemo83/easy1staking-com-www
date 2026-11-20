@@ -14,10 +14,17 @@ function ada(lovelace: string): string {
   const value = BigInt(lovelace);
   return `${value / BigInt(1000000)}.${(value % BigInt(1000000)).toString().padStart(6, "0")} ADA`;
 }
+function stakeAda(lovelace: string): string {
+  const value = BigInt(lovelace), whole = (value / BigInt(1000000)).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const fraction = (value % BigInt(1000000)).toString().padStart(6, "0").replace(/0+$/, "");
+  return whole + (fraction ? "." + fraction : "") + " ADA";
+}
 export function DelegatePanel({ facts }: { facts: ReactNode }) {
   const controller = useRef<Controller | null>(null);
   const [view, setView] = useState<DelegationView | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [copyFeedback, setCopyFeedback] = useState<{ address: string; message: string } | null>(null);
+  useEffect(() => { setCopyFeedback(null); }, [view?.stakeAddress]);
   const pickerShown = useRef(false);
   // The typed attestation is panel-local: the controller sees it only on Confirm.
   const [attestation, setAttestation] = useState("");
@@ -60,7 +67,7 @@ export function DelegatePanel({ facts }: { facts: ReactNode }) {
   function selectWallet(id: string) {
     const current = controller.current?.getView();
     setPickerOpen(false);
-    if (!current || current.recovery.status !== "absent" || busyPhases.includes(current.phase) || current.statusRunning) return;
+    if (!current || current.recovery.status !== "absent" || busyPhases.includes(current.phase) || current.statusRunning) { if (current) setView(current); return; }
     void controller.current?.connect(id);
   }
   return <section id="delegate" tabIndex={-1} className={`wrap section ${styles.staking}`} aria-labelledby="delegate-title">
@@ -75,7 +82,21 @@ export function DelegatePanel({ facts }: { facts: ReactNode }) {
       {view && <>
         <p role="status" aria-live="polite" aria-atomic="true" tabIndex={-1} ref={statusLine}>{view.message}</p>
         {view.walletDisconnected && <p className="mt-4">Wallet disconnected.</p>}
-        {view.account && <div className={styles.poolIdentity}>Connected stake credential<code>{view.account}</code></div>}
+        {view.stakeAddress && <div className={styles.stakeSummary} role="region" aria-label="Connected stake account">
+          <div className={styles.poolIdentity}>Stake address<code data-stake-address>{view.stakeAddress}</code></div>
+          <button type="button" className="text-link" onClick={() => {
+            const address = controller.current?.getView().stakeAddress; if (!address) return;
+            void Promise.resolve().then(() => navigator.clipboard.writeText(address)).then(() => {
+              if (controller.current?.getView().stakeAddress === address) setCopyFeedback({ address, message: "Address copied." });
+            }, () => {
+              if (controller.current?.getView().stakeAddress === address) setCopyFeedback({ address, message: "Could not copy. Select the address to copy it." });
+            });
+          }}>Copy stake address</button>
+          {copyFeedback?.address === view.stakeAddress && <p className={styles.copyFeedback}>{copyFeedback.message}</p>}
+          <dl className={styles.stakeBalance}><dt>Stake balance</dt><dd data-stake-balance>{view.stakeBalance === null ? "Not available" : stakeAda(view.stakeBalance)}</dd></dl>
+        </div>}
+        {!prior && view.stakingStatus === "undelegated" && <p className="mt-4">You’re missing out on staking rewards. Delegate to EASY1 to start staking.</p>}
+        {!prior && view.stakingStatus === "other-pool" && <p className="mt-4">Stake with EASY1 and support Giovanni’s work.</p>}
         {prior && <p className="mt-4">{DISMISSAL_COPY.priorNotice}</p>}
         {view.txId && view.txId !== confirmed?.txId && view.txId !== dismissed?.txId && <div className={styles.poolIdentity}>Transaction ID — {view.reported ? SUBMIT_COPY.reportedCaption : view.phase === "submitted" ? "submitted, confirmation pending" : "outcome pending or unknown"}<code>{view.txId}</code></div>}
         {confirmed && <div className="mt-4" role="region" aria-label="Delegation confirmation">
@@ -111,7 +132,11 @@ export function DelegatePanel({ facts }: { facts: ReactNode }) {
         {view.phase === "already-EASY1" && !prior && <p className="mt-4">Thank you for staking with EASY1.</p>}
         <WalletPicker open={pickerOpen} onClose={() => setPickerOpen(false)} onSelect={selectWallet}
           hintEligible={!busy && !prior && !view.walletId} browseHref={view.walletBrowseHref} />
-        {view.phase === "ready" && !prior && <button type="button" className="btn btn-primary mt-6" onClick={() => { void controller.current?.prepare(); }}>Delegate to EASY1</button>}
+        {(view.phase === "ready" && view.stakeAddress || view.canReassess) && !prior && <button type="button" className="btn btn-primary mt-6" onClick={() => {
+          const current = controller.current?.getView();
+          if (current?.phase === "ready") void controller.current?.prepare();
+          else if (current?.canReassess) void controller.current?.reassess();
+        }}>Delegate to EASY1</button>}
         {view.review && <div className="mt-6" role="region" aria-label="Delegation review">
           <h3>Review stake delegation</h3>
           <div className={styles.poolIdentity}>Account<code>{view.review.account}</code>EASY1 pool ID<code>{view.review.poolId}</code></div>

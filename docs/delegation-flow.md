@@ -26,6 +26,72 @@ unknown outcome (see "Reported validation errors"). Use the originating browser 
 independent wallet or explorer to check an unresolved operation. Do not delete
 recovery storage to make a new attempt.
 
+## Current connected account
+
+The unified card shows the currently selected `stake1` address, derived from the
+wallet binding's stake credential, with a selectable address and a secondary
+copy action. Copy reads the controller's current address at the click. It does
+not choose the first reward address. The legacy hex account remains available
+in the immutable view for existing callers.
+
+One **Stake balance** displays the final account bracket's `controlled_amount`
+once. It uses exact integer arithmetic and a trimmed six-place ADA fraction;
+`9007199254740993` lovelace displays as `9,007,199,254.740993 ADA`. Missing,
+malformed, non-string, signed, exponential, leading-zero or excessive values
+show **Not available**. Zero is a known zero. No rewards value is added.
+The bundled Cardano Foundation wallet-balance tutorial describes
+`controlled_amount` as including delegated amounts and rewards; that is
+documented context, rather than a live observation or independent
+provider-primary corroboration. The label does not claim spendable funds.
+
+The amount is a separate immutable display projection, outside account/context
+identities, prior-context comparisons, builder input and signing authority.
+All input, account, history, pool, parameter, freshness and prior checks still
+precede readiness and the already-EASY1 acknowledgment. A changing or malformed
+display amount cannot veto an otherwise valid transaction.
+
+Known undelegated accounts see “missing out on staking rewards”; another pool
+receives an invitation without a pool name. Verified EASY1 accounts receive
+thanks without a delegation button. Unavailable status never implies either
+undelegation or loyalty. There is no personal rewards row or ROS.
+
+Passive source unavailability after a valid wallet observation announces
+**Not available** and offers a deliberate Delegate action. This applies only to
+owned passive TRANSPORT, AUTHORIZATION, QUOTA, NOT_FOUND, TIMEOUT, STALE,
+COHERENCE, RESPONSE, JSON, LIMIT and INPUT outcomes. Hard policy, wallet,
+transaction, signature, coordination and recovery failures retain their
+specific refusal. A deliberate repeated provider refusal is specific too.
+Neither a normalized `source:` reason nor absent data grants this action.
+
+Deliberate reassessment captures the click-time wallet and credential, rechecks
+the wallet and fully reassesses current data. The same credential can enter the
+existing guarded preparation, whose locked fresh wallet check still runs. A
+newly discovered credential is displayed first and requires a second click;
+its first click cannot prepare, build or open a review. Cancel, Disconnect,
+relevant recovery storage and source-stage revision changes revoke this work.
+
+The existing wallet session remains the sole owner. During normal same-wallet,
+same-revision acquisition, the controller retains its last validated summary
+and the focused Delegate/Copy nodes for at most 10 seconds. Expiry presents
+bounded waiting without inventing a wallet timeout. A matching observed return
+restores its presentation without provider reads. Semantic revisions, wallet
+changes, failure and disconnect immediately remove old personal presentation.
+
+An unchanged-credential semantic revision clears the assessment and offers
+explicit reassessment with zero automatic provider GETs. A prior passive
+NO_FUNDS or INELIGIBLE result may become outdated only on a new valid revision;
+its code is not added to the eligible refusal family. Excluded codes and
+operation origins stay blocked. A changed credential may start one automatic
+group, with no wallet RPC: at most two source invocations, one restart solely
+for same-revision observation replacement, a 35-second group deadline and at
+least 60 seconds between automatic starts. Each source retains its existing
+512-request/30-second limits. Accepted completion is revision/credential-bound;
+a presentation-only completion also consumes it. Replacement exhaustion is
+an explicit outdated-assessment policy, not a fabricated provider refusal.
+Initial connect and deliberate source stages share the two-attempt/35-second
+replacement bound. Genuine wallet failures retain their original route.
+Unrelated storage and coordination probes preserve the current action/focus.
+
 ## Ownership and submission
 
 The controller privately owns the existing wallet session, actual chain source,
@@ -179,15 +245,12 @@ At connection, the page names a wallet that is not available in this browser, a
 refused connection or request, a wallet that did not answer in time, an account
 that cannot be used here (a network other than mainnet and an unsupported or
 ambiguous credential share this message, because the wallet session reports one
-code for both) and a wallet that changed while connecting. It also names a chain
-data service that is not set up correctly, chain data that is unavailable right
-now, an EASY1 pool that is retiring, retired or not yet active, and an account
-with no ADA. An answer from the chain data service that the page could not
-check, which includes a malformed provider address, has its own message: "The
-chain data service's answer could not be checked, so nothing was built. Connect
-again in a few minutes. If this keeps happening, use your wallet directly."
-Every other chain-source failure keeps the existing "could not be verified"
-guidance.
+code for both) and a wallet that changed while connecting. Hard source failures
+still name configuration, parameters, an ineligible EASY1 pool or no ADA.
+Eligible passive source failures use the quiet current-account presentation
+above. On a deliberate repeated refusal, the existing specific message returns,
+including the malformed-answer guidance to reconnect later or use the wallet.
+The machine source reason remains explicit in both presentations.
 
 Before anything is sent, each stop begins "Delegation stopped before sending."
 and names the cause and the next step: a declined signature, a wallet that could
@@ -475,8 +538,10 @@ copy.
 
 ## Mobile entry
 
-Before connection, on the two approved origins only, the page shows a link that
-opens it in a compatible wallet's dApp browser through a CIP-158 browse URI. The
+Before connection, a delayed hint appears only when discovery still finds no
+usable provider, the viewport is at most 1050px wide and the pointer is coarse.
+Narrow/non-touch and wide/touch viewports each remain negative. On the two
+approved origins the hint includes a compatible wallet's CIP-158 browse link. The
 URI contains only the exact current approved origin plus `/pool`: production
 stays production and preview stays preview. Query parameters cannot choose a
 destination. Local origins show no link. Connection, active work, recovery or
@@ -550,13 +615,14 @@ transaction before 30 seconds. Both simulate `document.visibilityState = hidden`
 after the authentic synthetic wallet reply, recording that transition, reply and
 attempt times, enable/sign counts, construction/current tips and real elapsed time.
 The unchanged visible deadline regression remains among the original 54 cases;
-`--cases all` now executes 151 cases (150 before the public-copy case, 146
+`--cases all` currently registers 227 cases, retaining the original 164 as an
+unchanged ordered prefix. The earlier 151-case inventory (150 before the public-copy case, 146
 before the copy and accessibility cases, 139 before the gate-hardening cases, 128
 before the reported-validation-error cases, 105 before the deliberate-resend cases,
 86 before the manual-dismissal cases and 81 before the failure-message cases
-were added) and `--cases first` executes
+were added) remains historical evidence. `--cases first` executes
 six. Selectors
-are strict: `--case` must name one registered case (the 151 plus
+are strict: `--case` must name one registered case (the current inventory plus
 `missing-configuration`) and `--cases` must be `all` or `first`; anything else
 exits before a server or browser starts.
 
@@ -1268,3 +1334,44 @@ chain-context 183, wallet-signature 106, wallet-session 143, stake-builder 89,
 stake-guard 206, pool-facts 10, recovery-verifier 183, failure-message 125 and
 submit-reply 27 tests; the native signature campaign runs 938 assertions; and
 the native coordination suite runs 101 Node checks and 48 Chromium scenarios.
+
+
+## Reproducing the connected-account checks
+
+The current browser inventory has 227 synthetic cases: the original 164 remain
+an unchanged ordered prefix, followed by 63 additions. Every original exact
+submit-dispatch and POST declaration is preserved. The separate
+`missing-configuration` case uses a fresh artifact built without the public
+identifier. The chain-context suite has 207 tests, including 24 additions for
+exact display projection, account-end selection, amount-only bracket/prior
+changes, unchanged transaction bytes and corroboration before thanks.
+
+Use Node 24.22.1, the existing pinned dependency set, an exclusively owned
+`TMPDIR`, and explicit installed Playwright/Chromium paths. Follow the source
+and dependency constraints in `repository-maintenance.md` before application
+commands. From the application directory:
+
+```sh
+node scripts/check-delegation-flow.cjs --evidence-dir "$TMPDIR/build-prep" --prepare-only yes
+NODE_OPTIONS="--require=$TMPDIR/build-prep/ssr-preload.cjs" NEXT_PUBLIC_BLOCKFROST_PROJECT_ID=synthetic-not-a-credential npm run build
+node scripts/check-delegation-flow.cjs --evidence-dir "$TMPDIR/full" --playwright "$PLAYWRIGHT" --chromium "$CHROMIUM" --preload "$TMPDIR/build-prep/ssr-preload.cjs" --cases all
+```
+
+For the separate configuration case, remove only this checkout's own ignored
+build output, rebuild with `NEXT_PUBLIC_BLOCKFROST_PROJECT_ID` omitted and the
+same SSR tripwire, then run `--case missing-configuration` into a fresh evidence
+directory. Do not use that artifact for synthetic-key cases. No real wallet or
+provider account is needed: synthetic wallet methods and intercepted provider
+responses are the only inputs.
+
+The account cases observe entry to the actual served preparation, builder,
+source, source-stage, automatic-group and accepted-summary functions through
+Chromium breakpoints. A positive review calibrates preparation/build/source
+counts; absence of a phase alone is not a zero-build proof. Source-stage events
+record the actual work token, credential, revision and deadline. Held/released
+request landmarks, real GET/abort counters, refresh/copy DOM identities and
+clock boundaries accompany the behavioral assertions. Instrument failure,
+unapplied refresh or mismatched served chunks invalidate a run and cannot earn
+mutation credit. The applied-props navigation test checks the original saved
+references before exact Confirm focus and includes both the visible narrow
+header Stake link and the mobile drawer.

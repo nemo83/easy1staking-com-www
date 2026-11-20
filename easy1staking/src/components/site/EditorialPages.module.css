@@ -70,3 +70,11 @@
 /* Keep clipped accessibility text anchored within the facts rather than at the last inline value. */
 .stakingFacts{position:relative}
 .stakingFacts :global(.sr-only){left:0;top:0}
+
+.stakeSummary{margin-top:1.5rem;min-width:0}
+.stakeSummary .poolIdentity{margin-top:0}
+.stakeSummary>button{margin-top:.75rem}
+.stakeBalance{margin-top:1.25rem;display:flex;flex-wrap:wrap;justify-content:space-between;gap:.5rem 1rem;font-size:.875rem}
+.stakeBalance dt{color:#c2cee0}
+.stakeBalance dd{font-variant-numeric:tabular-nums}
+.copyFeedback{margin-top:.5rem;font-size:.8125rem;color:#c2cee0}

@@ -186,7 +186,70 @@
     "pending-entry",
     "picker-pending-storage",
     "picker-pending-select",
-    "review-content"
+    "review-content",
+    "hint-narrow-nontouch",
+    "hint-wide-touch",
+    "stake-selected-summary",
+    "stake-zero",
+    "stake-large",
+    "stake-null",
+    "stake-malformed",
+    "stake-other",
+    "stake-easy1",
+    "stake-unavailable",
+    "account-instrument",
+    "account-quiet-recover",
+    "account-prepare-fresh",
+    "account-post-show-cancel",
+    "account-refresh-grace",
+    "account-grace-expiry",
+    "account-storage-unrelated",
+    "account-guarded-origin",
+    "account-hard-nofunds",
+    "account-hard-nofunds-funded",
+    "account-hard-ineligible",
+    "account-click-eligible",
+    "account-click-easy1",
+    "account-click-quiet",
+    "account-click-hard",
+    "account-family-TRANSPORT",
+    "account-family-AUTHORIZATION",
+    "account-family-QUOTA",
+    "account-family-NOT_FOUND",
+    "account-family-JSON",
+    "account-family-RESPONSE",
+    "account-family-LIMIT",
+    "account-summary-cancel",
+    "account-summary-disconnect",
+    "account-summary-pending",
+    "account-summary-revision",
+    "account-deliberate-cancel",
+    "account-deliberate-disconnect",
+    "account-deliberate-pending",
+    "account-deliberate-revision",
+    "account-deliberate-replace",
+    "account-deliberate-replace-exhaust",
+    "account-deliberate-deadline",
+    "account-connect-replace",
+    "account-connect-replace-exhaust",
+    "account-automatic-replace",
+    "account-automatic-replace-exhaust",
+    "account-automatic-deadline",
+    "account-automatic-cadence",
+    "account-copy-current",
+    "account-excluded-parameters",
+    "account-family-TIMEOUT",
+    "account-family-STALE",
+    "account-family-COHERENCE",
+    "account-family-INPUT",
+    "account-click-utxo",
+    "account-automatic-pending",
+    "account-automatic-status",
+    "account-automatic-dispose",
+    "account-automatic-replace-waiting",
+    "account-wallet-failure-origin",
+    "account-automatic-return-A",
+    "account-deliberate-pre-read-pending"
   ],
   "additionalCases": [
     "missing-configuration"
@@ -851,6 +914,258 @@
     "review-content": {
       "submitDispatches": 0,
       "posts": 0
+    },
+    "hint-narrow-nontouch": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "hint-wide-touch": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "stake-selected-summary": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "stake-zero": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "stake-large": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "stake-null": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "stake-malformed": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "stake-other": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "stake-easy1": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "stake-unavailable": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-instrument": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-quiet-recover": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-prepare-fresh": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-post-show-cancel": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-refresh-grace": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-grace-expiry": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-storage-unrelated": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-guarded-origin": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-hard-nofunds": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-hard-nofunds-funded": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-hard-ineligible": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-click-eligible": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-click-easy1": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-click-quiet": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-click-hard": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-family-TRANSPORT": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-family-AUTHORIZATION": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-family-QUOTA": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-family-NOT_FOUND": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-family-JSON": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-family-RESPONSE": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-family-LIMIT": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-summary-cancel": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-summary-disconnect": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-summary-pending": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-summary-revision": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-deliberate-cancel": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-deliberate-disconnect": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-deliberate-pending": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-deliberate-revision": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-deliberate-replace": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-deliberate-replace-exhaust": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-deliberate-deadline": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-connect-replace": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-connect-replace-exhaust": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-automatic-replace": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-automatic-replace-exhaust": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-automatic-deadline": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-automatic-cadence": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-copy-current": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-excluded-parameters": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-family-TIMEOUT": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-family-STALE": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-family-COHERENCE": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-family-INPUT": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-click-utxo": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-automatic-pending": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-automatic-status": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-automatic-dispose": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-automatic-replace-waiting": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-wallet-failure-origin": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-automatic-return-A": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-deliberate-pre-read-pending": {
+      "submitDispatches": 0,
+      "posts": 0
     }
   },
   "statusPlans": {
@@ -1162,16 +1477,16 @@
       "reason": "wallet:UNSUPPORTED"
     },
     "provider-404": {
-      "text": "Current chain information could not be verified. Use your wallet directly or reconnect later.",
-      "reason": null
+      "text": "Not available",
+      "reason": "source:NOT_FOUND"
     },
     "provider-error": {
-      "text": "Chain data is unavailable right now. Try again in a few minutes, or use your wallet directly.",
+      "text": "Not available",
       "reason": "source:TRANSPORT"
     },
     "contradictory-account": {
-      "text": "Current chain information could not be verified. Use your wallet directly or reconnect later.",
-      "reason": null
+      "text": "Not available",
+      "reason": "source:COHERENCE"
     },
     "already-EASY1": {
       "text": "This account already delegates to EASY1. No transaction is needed.",
@@ -1190,7 +1505,7 @@
       "reason": "source:INELIGIBLE"
     },
     "provider-malformed": {
-      "text": "The chain data service's answer could not be checked, so nothing was built. Connect again in a few minutes. If this keeps happening, use your wallet directly.",
+      "text": "Not available",
       "reason": "source:RESPONSE"
     }
   },
@@ -1346,7 +1661,10 @@
     "Too little validity remains to send this signed transaction again. Nothing was sent again. Keep the ID and check its status, or check it in your wallet or a chain explorer.",
     "Verifying signatures and fresh account, input and pool observations before sending.",
     "We found this transaction but couldn't verify it consistently. Nothing was cleared. Check again later, or check it in your wallet or a chain explorer.",
-    "You dismissed this record after checking the transaction ID yourself. This page did not confirm it. Keep the ID; a new delegation needs a new review and your approval."
+    "You dismissed this record after checking the transaction ID yourself. This page did not confirm it. Keep the ID; a new delegation needs a new review and your approval.",
+    "Not available",
+    "Checking staking details\u2026",
+    "Waiting for current wallet details."
   ],
   "confirmedPattern": "^Your delegation transaction was confirmed on chain in block \\d+ \\(\\d+ confirmations?\\)\\.$"
 }

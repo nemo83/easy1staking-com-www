@@ -14,8 +14,9 @@ export interface SourceIdentity {
   readonly parameters: string; readonly eligibility: string; readonly semantics: string;
 }
 export interface Provenance { readonly observedAt: number; readonly requests: number; readonly currentTip: Tip; readonly identity: SourceIdentity }
-export type ChainAssessment = { readonly status: "ready"; readonly context: GuardContext; readonly provenance: Provenance }
-  | { readonly status: "already-EASY1"; readonly provenance: Provenance }
+export interface StakeDisplay { readonly stakeBalance: string | null }
+export type ChainAssessment = { readonly status: "ready"; readonly context: GuardContext; readonly provenance: Provenance; readonly display: StakeDisplay }
+  | { readonly status: "already-EASY1"; readonly provenance: Provenance; readonly display: StakeDisplay }
   | { readonly status: "refused"; readonly code: SourceCode; readonly message: string };
 export interface PriorContext { readonly constructionTip: Tip; readonly currentTip: Tip; readonly identity: SourceIdentity }
 export interface AssessmentOptions { readonly signal?: AbortSignal; readonly runtime?: SourceRuntime; readonly prior?: PriorContext }
@@ -241,14 +242,18 @@ export async function assessChainContext(state: WalletSessionState, projectId: s
     progress(prior ? [coreTip(prior.constructionTip), coreTip(prior.currentTip), first, last] : [first, last]);
     const constructionTip = prior ? coreTip(prior.constructionTip) : coreTip(first), currentTip = coreTip(last);
     const provenance: Provenance = freeze({ observedAt: first.observedAt, requests: read.requests, currentTip, identity });
-    if (currentPool === EASY1_HASH) return freeze({ status: "already-EASY1", provenance });
+    // Optional presentation only: the final account bracket is authoritative for this displayed amount, never for transaction checks.
+    let stakeBalance: string | null = null;
+    try { stakeBalance = decimal(field(accountEnd.value, "controlled_amount"), MAX_COIN).toString(); } catch { /* Unavailable display data cannot veto readiness. */ }
+    const display: StakeDisplay = freeze({ stakeBalance });
+    if (currentPool === EASY1_HASH) return freeze({ status: "already-EASY1", provenance, display });
     ensure(wallet.inputs.utxos.length > 0 && wallet.inputs.utxos.some(i => i.referenceScript === null && i.lovelace > BigInt(0)), "NO_FUNDS");
     const context: GuardContext = freeze({ networkId: 1, revision: captured.revision, changeAddressHex: wallet.binding.changeAddressHex, stakeKeyHash: wallet.binding.stakeKeyHash,
       bindingObservedAt: wallet.bindingObservedAt, registration: registered ? "registered" : "unregistered", currentPoolHash: currentPool,
       registrationObservedAt: Math.min(accountStart.observedAt, registrations.observedAt, delegations.observedAt), constructionTip, currentTip,
       slotConfig: { zeroTime: ZERO_TIME, zeroSlot: ZERO_SLOT, slotLength: 1000 }, parameters: parametersStart,
       wallet: { complete: true, observedAt: wallet.inputsObservedAt, utxos: wallet.inputs.utxos }, provider: { observedAt: inputObservedAt, utxos: providerInputs }, now });
-    return freeze({ status: "ready", context, provenance });
+    return freeze({ status: "ready", context, provenance, display });
   } catch (error) {
     const failure = sourceFailure(error, "RESPONSE"); return freeze({ status: "refused", code: failure.code, message: failure.message });
   } finally { source?.close(); }
