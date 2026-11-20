@@ -215,6 +215,10 @@ async function appliedPoolRefresh(page,record,observer){
  }finally{observer.stop();state.observersRemoved=true;persist();}
 }
 
+async function noInvitation(page,label){
+ for(const text of ["You’re missing out on staking rewards. Delegate to EASY1 to start staking.","Stake with EASY1 and support Giovanni’s work."])
+  assert.equal(await page.locator("#delegate").getByText(text,{exact:true}).count(),0,"NO_INVITATION_"+label);
+}
 async function main(){
  const port=await freePort(),origin="http://127.0.0.1:"+port,env={PATH:path.dirname(process.execPath)+":/usr/bin:/bin",HOME:output,TMPDIR:output,NEXT_TELEMETRY_DISABLED:"1",NODE_OPTIONS:"--require="+options.preload};
  let server,browser,serverChildren=[],failure;const pending=[];report.port=port;
@@ -535,7 +539,7 @@ async function main(){
     const statusLine=()=>page.evaluate(()=>document.querySelector('#delegate [role="status"]')?.textContent||"");
     const currentView=()=>page.evaluate(()=>{let fiber=Object.entries(document.getElementById('delegate')).find(([k])=>k.startsWith('__reactFiber$'))[1];for(;fiber;fiber=fiber.return){let state=fiber.memoizedState;while(state){const c=state.memoizedState?.current;if(c?.getView&&c?.approve)return JSON.parse(JSON.stringify(c.getView()));state=state.next;}}throw Error('CONTROLLER_REF_NOT_FOUND');});
     // Exact stop copy and machine reason for the listed pre-send stops, after a fixed settle; the text is asserted before the reason.
-    const stopCopy=async()=>{const expect=fixture.stopCopies[name];if(!expect)return;await page.waitForTimeout(500);const text=await statusLine(),v=await currentView(),storedRecord=await page.evaluate(()=>localStorage.getItem("easy1staking:delegation-recovery")).catch(()=>"UNREADABLE");record.stop={text,phase:v.phase,failureReason:v.failureReason,storedRecord};assert.equal(text,expect.text,"STOP_COPY");assert.equal(v.failureReason,expect.reason,"STOP_REASON");};
+    const stopCopy=async()=>{const expect=fixture.stopCopies[name];if(!expect)return;await page.waitForTimeout(500);const text=await statusLine(),v=await currentView(),storedRecord=await page.evaluate(()=>localStorage.getItem("easy1staking:delegation-recovery")).catch(()=>"UNREADABLE");record.stop={text,phase:v.phase,failureReason:v.failureReason,storedRecord};assert.equal(text,expect.text,"STOP_COPY");assert.equal(v.failureReason,expect.reason,"STOP_REASON");await noInvitation(page,"REFUSED");};
     // Each served-chunk read is handled when created and settled in this case's finally: a mismatch or failed read while active disqualifies the case; one cut off by teardown is counted.
     onResponse=response=>{const u=new URL(response.url());if(u.pathname.startsWith("/_next/static/")&&u.pathname.endsWith(".js")){const read=response.body().then(bytes=>{try{const c=chunkCheck(u.pathname,bytes,path.join(app,".next","static"));if(c.actual!==undefined)report.chunks.push({path:u.pathname,sha256:c.actual,bytes:bytes.length});if(c.failure)record.chunkIdentityFailures.push(c.failure);}catch(error){record.chunkIdentityFailures.push({kind:"identity-error",path:u.pathname,failure:failureText(error)});}},error=>{if(closing)record.chunkReadsAbandonedAtClose++;else{record.chunkReadErrors.push(failureText(error));record.chunkIdentityFailures.push({kind:"read-error",path:u.pathname,failure:failureText(error)});}});read.catch(()=>{});caseReads.push(read);pending.push(read);}};page.on("response",onResponse);
     await page.goto(pageOrigin+"/pool?uri=https%3A%2F%2Finvalid.example");await page.locator('#delegate [role="status"]').waitFor();await page.waitForFunction(()=>document.querySelector('#delegate [role="status"]')?.textContent!=="Preparing wallet controls…");
@@ -631,7 +635,7 @@ async function main(){
       await newSameKey(name.endsWith("funded"));const v=await currentView();assert.equal(v.phase,"unavailable","NEW_REVISION_PASSIVE_HARD_OUTDATED");assert.equal(v.failureReason,null,"OUTDATED_NOT_FABRICATED_SOURCE_CODE");assert(v.canReassess,"NEW_REVISION_PASSIVE_HARD_ACTION");assert.equal(record.http.length,n,"NEW_REVISION_SAME_KEY_ZERO_GET");
       await action().click();await settle();if(name.endsWith("funded")){assert.equal((await currentView()).phase,"review","FUNDED_HARD_NEIGHBOR_REVIEW");await zero("FUNDED_NEIGHBOR",1,1);}else{assert.equal((await currentView()).failureReason,"source:"+code,"REPEATED_HARD_REFUSAL_SPECIFIC");assert.equal((await currentView()).canReassess,false,"REPEATED_HARD_NO_ACTION");await zero("HARD_REPEAT");}
      }else if(name==="account-guarded-origin"){
-      st.accountFailure="TRANSPORT";await action().click();await settle();const v=await currentView();assert.equal(v.failureReason,"source:TRANSPORT","GUARDED_NORMALIZED_SOURCE_REASON");assert.equal(v.canReassess,false,"GUARDED_SOURCE_STOP_CANNOT_OFFER");assert.equal(await action().count(),0,"GUARDED_SOURCE_STOP_NO_DELEGATE");await newSameKey();assert.equal((await currentView()).canReassess,false,"GUARDED_NEW_REVISION_STAYS_BLOCKED");await zero("GUARDED_ORIGIN",1,0);
+      st.accountFailure="TRANSPORT";await action().click();await settle();const v=await currentView();assert.equal(v.failureReason,"source:TRANSPORT","GUARDED_NORMALIZED_SOURCE_REASON");assert.equal(v.canReassess,false,"GUARDED_SOURCE_STOP_CANNOT_OFFER");await noInvitation(page,"GUARDED_REFUSAL");assert.equal(await action().count(),0,"GUARDED_SOURCE_STOP_NO_DELEGATE");await newSameKey();assert.equal((await currentView()).canReassess,false,"GUARDED_NEW_REVISION_STAYS_BLOCKED");await zero("GUARDED_ORIGIN",1,0);
      }else if(name==="account-deliberate-pre-read-pending"){
       const before=await page.evaluate(()=>({enable:window.synthetic.enableCalls,reads:window.synthetic.walletReads})),readEntries=counts().walletRead;
       await page.evaluate(record=>{let fiber=Object.entries(document.getElementById("delegate")).find(([k])=>k.startsWith("__reactFiber$"))[1];for(;fiber;fiber=fiber.return)for(let h=fiber.memoizedState;h;h=h.next){const c=h.memoizedState?.current;if(c?.getView&&c?.approve){let done=false;c.subscribe(()=>{if(!done&&c.getView().phase==="assessing"){done=true;localStorage.setItem("easy1staking:delegation-recovery",JSON.stringify(record));dispatchEvent(new StorageEvent("storage",{key:"easy1staking:delegation-recovery"}));}});return;}}throw Error("CONTROLLER_REF_NOT_FOUND");},fixture.otherTabRecord);
@@ -721,7 +725,7 @@ async function main(){
      const text=await summary.innerText();assert(!/ROS|personal rewards|withdrawable/i.test(text),"NO_PERSONAL_REWARDS_OR_ROS");assert(!text.includes(otherPool),"OTHER_POOL_UNNAMED");
      const action=page.getByRole("button",{name:"Delegate to EASY1",exact:true});
      if(name==="stake-easy1"){assert.equal(await action.count(),0,"EASY1_NO_DELEGATE");assert(await page.getByText("Thank you for staking with EASY1.",{exact:true}).isVisible(),"EASY1_CORROBORATED_THANKS");}
-     else {assert(await action.isVisible(),"CURRENT_ACCOUNT_DELEGATE_AVAILABLE");if(name!=="stake-unavailable"&&name!=="stake-other")assert((await page.locator("#delegate").innerText()).includes("missing out on staking rewards"),"UNDELEGATED_REWARDS_COPY");}
+     else {assert(await action.isVisible(),"CURRENT_ACCOUNT_DELEGATE_AVAILABLE");if(name==="stake-other")assert(await page.getByText("Stake with EASY1 and support Giovanni’s work.",{exact:true}).isVisible(),"OTHER_POOL_INVITATION_POSITIVE");if(name!=="stake-unavailable"&&name!=="stake-other")assert((await page.locator("#delegate").innerText()).includes("missing out on staking rewards"),"UNDELEGATED_REWARDS_COPY");}
      if(name==="stake-unavailable"){assert.equal(await statusLine(),"Not available","QUIET_STATUS_EXACT");assert.equal(v.failureReason,"source:TRANSPORT","QUIET_ACTUAL_SOURCE_REASON");}
      const copy=summary.getByRole("button",{name:"Copy stake address",exact:true});await copy.click();assert.deepEqual(await page.evaluate(()=>window.synthetic.copies),[account],"COPY_CURRENT_SELECTED_IDENTITY");
      await page.evaluate(()=>window.synthetic.copyFails=true);await copy.click();assert.equal(await summary.locator('[data-stake-address]').textContent(),account,"COPY_FAILURE_SELECTABLE_ADDRESS");assert((await summary.innerText()).includes("Could not copy"),"COPY_FAILURE_TRUTHFUL_FEEDBACK");
@@ -747,7 +751,7 @@ async function main(){
     }
     assert.equal(await page.evaluate(()=>window.synthetic.signCalls),0,"NO_SIGN_BEFORE_REVIEW");await page.getByRole("button",{name:"Delegate to EASY1"}).click();await page.getByRole("button",{name:"Confirm in wallet"}).waitFor();
     assert(await page.getByText("Exact fee: "+(BigInt(golden.fee)/1000000n)+"."+(BigInt(golden.fee)%1000000n).toString().padStart(6,"0")+" ADA",{exact:true}).isVisible(),"EXACT_FEE_VISIBLE");
-    assert(await page.getByText("Separate registration deposit:",{exact:false}).isVisible());assert(await page.getByText("Review expires:",{exact:false}).isVisible());assert.equal(await page.evaluate(()=>window.synthetic.signCalls),0);
+    await noInvitation(page,"REVIEW");assert(await page.getByText("Separate registration deposit:",{exact:false}).isVisible());assert(await page.getByText("Review expires:",{exact:false}).isVisible());assert.equal(await page.evaluate(()=>window.synthetic.signCalls),0);
     // dismiss-focus-keep: whether the open review is exposed as a region named "Delegation review" (asserted in its branch).
     if(name==="dismiss-focus-keep")record.reviewRegion=await page.getByRole("region",{name:"Delegation review",exact:true}).count();
     if(name==="public-copy"){
@@ -788,7 +792,7 @@ async function main(){
     if(name==="presign-179"){
      await page.getByRole("button",{name:"Confirm in wallet"}).click();await page.getByText("Delegation stopped before sending.",{exact:false}).waitFor();assert.equal(await page.evaluate(()=>window.synthetic.signCalls),0,"PRESIGN_179_NO_SIGN");assert.equal(record.posts.length,0);await stopCopy();record.passed=true;console.log("PASS actual /pool "+name);continue;
     }
-    if(name==="double-approval")await page.evaluate(()=>{const c=window.testController,v=c.getView().review;c.approve(v);c.approve(v);});else await page.getByRole("button",{name:"Confirm in wallet"}).click();await page.waitForFunction(()=>window.synthetic.signCalls===1);
+    if(name==="double-approval")await page.evaluate(()=>{const c=window.testController,v=c.getView().review;c.approve(v);c.approve(v);});else await page.getByRole("button",{name:"Confirm in wallet"}).click();await page.waitForFunction(()=>window.synthetic.signCalls===1);await noInvitation(page,"SIGNING");
     if(["account-change","network-change","input-change","registration-change","parameters-change","eligibility-change","same-account-focus"].includes(name)){
      if(name==="account-change")await page.evaluate(()=>window.synthetic.address='01'+'ab'.repeat(28)+window.synthetic.address.slice(58));
      if(name==="network-change")await page.evaluate(()=>window.synthetic.network=0);
@@ -842,7 +846,7 @@ async function main(){
      const until=async(fn,ms,label)=>{for(let i=0;i<ms/100&&!fn();i++)await new Promise(r=>setTimeout(r,100));assert(fn(),label);};
      const statusReads=after=>record.http.filter(x=>x.method==="GET"&&x.at>after&&(x.path==="/blocks/latest"||x.path.startsWith("/txs/"+golden.txId))).length;
      async function confirmedState(copy){
-      assert.equal(await stored(),null,"CONFIRMED_RECORD_REMOVED");const text=await statusText();
+      await noInvitation(page,"CONFIRMED");assert.equal(await stored(),null,"CONFIRMED_RECORD_REMOVED");const text=await statusText();
       assert.match(text,/^Your delegation transaction was confirmed on chain in block \d+ \(\d+ confirmations?\)\.$/,"CONFIRMED_COPY");assert(text.includes("block "+st.inclusion.height+" "),"CONFIRMED_BLOCK");
       const region=await page.locator('[aria-label="Delegation confirmation"]').innerText();assert(region.includes(chain.stakeKeyHash),"CONFIRMATION_NAMES_CREDENTIAL_A");assert(region.includes(copy),"CONFIRMED_ACCOUNT_STATE");
       assert((await page.locator('#delegate').innerText()).includes(golden.txId),"CONFIRMED_KEEPS_ID");assert.equal(await page.getByText("A prior operation is unresolved",{exact:false}).count(),0,"CONFIRMED_NO_PRIOR_NOTICE");
@@ -1584,7 +1588,7 @@ async function main(){
      assert.deepEqual(foreign.map(x=>x.method+" "+x.path),[],"STATUS_READ_ONLY_NO_BUILD_READS");
      record.statusTrace=st.trace;
     }else{
-     await page.getByText("Submitted to Blockfrost.",{exact:false}).waitFor({timeout:name==="long-consent"?45000:name==="post-reply-timely-hidden"?35000:15000});
+     await page.getByText("Submitted to Blockfrost.",{exact:false}).waitFor({timeout:name==="long-consent"?45000:name==="post-reply-timely-hidden"?35000:15000});await noInvitation(page,"SUBMITTED");
      await page.waitForTimeout(1500); // Fixed settle window: a late duplicate dispatch is intercepted asynchronously.
      if(name==="long-consent"){record.realConsentElapsedMs=await page.evaluate(()=>window.synthetic.replyAt-window.synthetic.signAt);assert(record.realConsentElapsedMs>=31000,'CONSENT_MAY_EXCEED_30_SECONDS');}assert.equal(record.posts.length,1,"ONE_POST");assert.equal(await page.evaluate(()=>window.synthetic.submitDispatches),1,"ONE_DISPATCH");assert.equal(await page.evaluate(()=>window.synthetic.signCalls),1);const retained=await page.evaluate(()=>JSON.parse(localStorage.getItem("easy1staking:delegation-recovery")));assert.equal(retained.txId,record.signatures[0].txId);assert.equal(retained.stage,"submitted");record.recovery=retained;
      if(name==="origin-recovery"){await page.reload();await page.getByText('A prior operation is unresolved',{exact:false}).waitFor();assert.equal(await page.getByRole('button',{name:'Connect wallet'}).count(),0);assert.equal(record.posts.length,1);}

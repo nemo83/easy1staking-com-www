@@ -97,6 +97,9 @@ interface AccountSummary extends AccountTag {
   readonly origin: "passive" | "summary" | "deliberate" | "guarded"; readonly code: SourceCode | null;
 }
 interface QuietAccount extends AccountTag { readonly origin: "passive" | "summary" | "outdated" }
+interface GraceSnapshot extends AccountTag {
+  readonly phase: DelegationView["phase"]; readonly message: string; readonly failureReason: string | null; readonly quiet: QuietAccount | null;
+}
 interface AccountWork {
   readonly kind: "connect" | "deliberate" | "automatic"; readonly token: number; readonly walletId: string;
   readonly abort: AbortController; stage: "wallet" | "source"; revision: number; credential: string;
@@ -104,6 +107,7 @@ interface AccountWork {
 }
 const QUIET_CODES: readonly SourceCode[] = ["TRANSPORT", "AUTHORIZATION", "QUOTA", "NOT_FOUND", "TIMEOUT", "STALE", "COHERENCE", "RESPONSE", "JSON", "LIMIT", "INPUT"];
 const ACCOUNT_GRACE_MS = 10000, ACCOUNT_GROUP_MS = 35000, ACCOUNT_CADENCE_MS = 60000;
+const PERSONAL_PHASES: readonly DelegationView["phase"][] = ["ready", "already-EASY1", "unavailable"];
 interface Operation {
   readonly abort: AbortController;
   readonly revision: number;
@@ -181,6 +185,7 @@ export function createDelegationController(projectId: string) {
   let accountWork: AccountWork | null = null, acceptedAccount: string | null = null, lastAutomatic = -Infinity;
   let graceUntil = 0, graceTimer: ReturnType<typeof setTimeout> | undefined, graceExpired = false;
   let previousAccount: { credential: string; summary: AccountSummary | null; guarded: boolean } | null = null, guardedAccount = false;
+  let graceSnapshot: GraceSnapshot | null = null;
   let seenRevision = owner.getState().revision, seenWallet = owner.getState().walletId;
   function key(tag: AccountTag): string { return tag.walletId + ":" + tag.revision + ":" + tag.credential; }
   function tag(): AccountTag | null {
@@ -205,6 +210,7 @@ export function createDelegationController(projectId: string) {
     show(current ? "unavailable" : "waiting", current ? "Not available" : "Waiting for current wallet details.");
   }
   function invalidateAccount(usable = false): void {
+    graceSnapshot = null;
     const hadQuiet = quiet !== null;
     quiet = null;
     const work = accountWork;
@@ -275,7 +281,8 @@ export function createDelegationController(projectId: string) {
           if (!workCurrent(work, true) || work.expired || clock() >= work.deadline) return null;
           return result;
         } catch (error) {
-          if (!(error instanceof ObservationReplaced) || !workCurrent(work) || work.expired) throw error;
+          if (!(error instanceof ObservationReplaced) || !workCurrent(work)) throw error;
+          if (work.expired || clock() >= work.deadline) return null;
         } finally { work.abort.signal.removeEventListener("abort", stop); work.sourceAbort.abort(); work.sourceAbort = null; }
       }
       return null;
@@ -374,7 +381,9 @@ export function createDelegationController(projectId: string) {
       canRetry: retryable(), retryReason, reported: message === SUBMIT_COPY.reported });
   }
   function emit(): void { if (!disposed) for (const listener of listeners) { try { listener(); } catch { /* Display only. */ } } }
-  function show(next: DelegationView["phase"], text: string): void { phase = next; message = text; emit(); }
+  function show(next: DelegationView["phase"], text: string, snapshot: GraceSnapshot | null = null): void {
+    graceSnapshot = snapshot; phase = next; message = text; emit();
+  }
   function current(op: Operation): void {
     if (disposed || operation !== op || op.abort.signal.aborted || owner.getState().revision !== op.revision) fail();
   }
@@ -395,7 +404,8 @@ export function createDelegationController(projectId: string) {
     if (retained && state.revision !== retained.revision) retained = null;
     const changed = state.revision !== seenRevision || state.walletId !== seenWallet;
     if (changed) {
-      previousAccount = validated ? { credential: validated.credential, summary, guarded: guardedAccount } : previousAccount;
+      previousAccount = validated ? { credential: validated.credential, summary, guarded: guardedAccount } : null;
+      graceSnapshot = null;
       seenRevision = state.revision; seenWallet = state.walletId; validated = null; summary = null; quiet = null; acceptedAccount = null; clearGrace();
       if (accountWork?.stage === "source") invalidateAccount();
     }
@@ -404,17 +414,20 @@ export function createDelegationController(projectId: string) {
     else if (state.phase === "acquiring" && validated && !graceUntil) {
       graceUntil = clock() + ACCOUNT_GRACE_MS;
       graceTimer = setTimeout(() => { graceExpired = true; graceTimer = undefined;
-        if (!accountWork && !operation && !status && !offer && recovery().status === "absent" && owner.getState().phase === "acquiring")
-          show("waiting", "Waiting for current wallet details."); else emit();
+        if (!accountWork && !operation && !status && !offer && recovery().status === "absent" && owner.getState().phase === "acquiring" &&
+          validated && PERSONAL_PHASES.includes(phase)) {
+          const snapshot: GraceSnapshot = Object.freeze({ ...validated, phase, message, failureReason, quiet });
+          show("waiting", "Waiting for current wallet details.", snapshot);
+        } else emit();
       }, ACCOUNT_GRACE_MS);
     }
     if (operation && state.revision !== operation.revision) halt("changed");
     else if (!operation && state.phase === "failed") {
-      validated = null; summary = null; quiet = null; previousAccount = null; guardedAccount = true; clearGrace();
+      validated = null; summary = null; quiet = null; previousAccount = null; graceSnapshot = null; guardedAccount = true; clearGrace();
       if (accountWork?.stage === "source") invalidateAccount();
       show("refused", "The wallet changed or became unavailable. Reconnect to assess again.");
     } else if (state.phase === "disconnected" || state.phase === "disposed") {
-      validated = null; summary = null; quiet = null; previousAccount = null; clearGrace(); emit();
+      validated = null; summary = null; quiet = null; previousAccount = null; graceSnapshot = null; clearGrace(); emit();
     } else if (!accountWork && !connecting && !operation && !status && !offer && !review && !RESULT_PHASES.includes(phase) && recovery().status === "absent" && current) {
       const previous = previousAccount; previousAccount = null;
       if (previous) {
@@ -428,12 +441,13 @@ export function createDelegationController(projectId: string) {
           else policy(current);
         } else void reconcile(current);
       } else if (phase === "waiting") {
-        if (matches(summary, current)) {
-          const known = summary!.stakingStatus; show(known === "EASY1" ? "already-EASY1" : known ? "ready" : "unavailable",
-            known === "EASY1" ? "This account already delegates to EASY1. No transaction is needed." : known ? "Current account and EASY1 eligibility checked. Build a stake-only review when ready." : "Not available");
+        const snapshot = graceSnapshot;
+        if (snapshot && matches(snapshot, current) && PERSONAL_PHASES.includes(snapshot.phase)) {
+          failureReason = snapshot.failureReason; quiet = snapshot.quiet;
+          show(snapshot.phase, snapshot.message);
         } else if (acceptedAccount === key(current)) policy(current); else emit();
       } else emit();
-    } else emit();
+    } else { if (current) previousAccount = null; emit(); }
   });
   owner.attachBrowser(window, document);
   const onStorage = (event: StorageEvent) => {
@@ -888,10 +902,10 @@ export function createDelegationController(projectId: string) {
     const decision = op.approval; op.approval = null; phase = "checking"; decision.decide(true);
   }
   function disconnect(): void {
-    invalidateAccount(true);
+    const inFlight = operation !== null || connecting !== null, kept = inFlight || RESULT_PHASES.includes(phase);
+    invalidateAccount(!inFlight);
     retained = null;
     // A connect or operation in flight is cancelled as by Cancel here; an idle transaction result keeps its phase and message.
-    const inFlight = operation !== null || connecting !== null, kept = inFlight || RESULT_PHASES.includes(phase);
     if (inFlight) cancel(); else { serial++; review = null; }
     owner.disconnect(); review = null;
     if (kept) { walletDisconnected = true; emit(); } else { walletDisconnected = false; show("disconnected", "Choose a wallet to connect."); }

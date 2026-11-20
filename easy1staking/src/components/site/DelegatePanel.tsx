@@ -95,8 +95,8 @@ export function DelegatePanel({ facts }: { facts: ReactNode }) {
           {copyFeedback?.address === view.stakeAddress && <p className={styles.copyFeedback}>{copyFeedback.message}</p>}
           <dl className={styles.stakeBalance}><dt>Stake balance</dt><dd data-stake-balance>{view.stakeBalance === null ? "Not available" : stakeAda(view.stakeBalance)}</dd></dl>
         </div>}
-        {!prior && view.stakingStatus === "undelegated" && <p className="mt-4">You’re missing out on staking rewards. Delegate to EASY1 to start staking.</p>}
-        {!prior && view.stakingStatus === "other-pool" && <p className="mt-4">Stake with EASY1 and support Giovanni’s work.</p>}
+        {!prior && (view.phase === "ready" || view.canReassess) && view.stakingStatus === "undelegated" && <p className="mt-4">You’re missing out on staking rewards. Delegate to EASY1 to start staking.</p>}
+        {!prior && (view.phase === "ready" || view.canReassess) && view.stakingStatus === "other-pool" && <p className="mt-4">Stake with EASY1 and support Giovanni’s work.</p>}
         {prior && <p className="mt-4">{DISMISSAL_COPY.priorNotice}</p>}
         {view.txId && view.txId !== confirmed?.txId && view.txId !== dismissed?.txId && <div className={styles.poolIdentity}>Transaction ID — {view.reported ? SUBMIT_COPY.reportedCaption : view.phase === "submitted" ? "submitted, confirmation pending" : "outcome pending or unknown"}<code>{view.txId}</code></div>}
         {confirmed && <div className="mt-4" role="region" aria-label="Delegation confirmation">

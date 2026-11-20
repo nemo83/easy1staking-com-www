@@ -72,10 +72,15 @@ relevant recovery storage and source-stage revision changes revoke this work.
 
 The existing wallet session remains the sole owner. During normal same-wallet,
 same-revision acquisition, the controller retains its last validated summary
-and the focused Delegate/Copy nodes for at most 10 seconds. Expiry presents
-bounded waiting without inventing a wallet timeout. A matching observed return
-restores its presentation without provider reads. Semantic revisions, wallet
-changes, failure and disconnect immediately remove old personal presentation.
+and the focused Delegate/Copy nodes for at most 10 seconds in every phase.
+Expiry removes the personal projection. Only ready, already-EASY1 and unavailable
+may enter bounded waiting; refusals, guarded work and transaction results keep
+their exact phase, message and reason. The controller snapshots a qualifying
+personal phase at expiry and restores it only from its still-owned waiting state
+for the exact same wallet, semantic revision and credential. Conflicting actions
+or later transitions invalidate that snapshot. Restoration performs no provider
+read and grants no new readiness or reassessment authority. Semantic revisions,
+wallet changes, failure and disconnect immediately remove old personal presentation.
 
 An unchanged-credential semantic revision clears the assessment and offers
 explicit reassessment with zero automatic provider GETs. A prior passive
@@ -1375,3 +1380,26 @@ unapplied refresh or mismatched served chunks invalidate a run and cannot earn
 mutation credit. The applied-props navigation test checks the original saved
 references before exact Confirm focus and includes both the visible narrow
 header Stake link and the mobile drawer.
+
+## Offline controller transition checks
+
+`node scripts/check-delegation-controller.cjs` transpiles the actual controller
+and other production modules in the same JavaScript realm. Its three synthetic
+boundaries are the wallet-session factory, chain assessment, and coordinator
+factory; real error classes and constants are retained. It refuses outward
+transport, wallet and storage access and asserts each case's exact refused-call
+count, registered/executed inventory, module identities and cleanup. Ready
+contexts use the existing public valueless builder fixture, and construction
+and signature guards remain the actual modules. These isolated cases establish
+UI-state behavior, not provider corroboration, native coordinator authority,
+real wallet behavior, ledger acceptance or financial safety.
+
+The controlled scheduler captures and invokes the actual callbacks registered
+by controller code, including expiry followed by observation replacement. This
+proves controller transition behavior at those callbacks. Existing browser
+deadline cases advance their synthetic clock; they do not prove real 35-second
+browser callback scheduling or transport. The changed/check-later result
+representatives and the single positive personal-phase whitelist cover the
+result-state class; individual past-grace combinations for every other result
+phase remain unexecuted. Composed confirmed and dismissed regressions remain
+part of the browser suite.
