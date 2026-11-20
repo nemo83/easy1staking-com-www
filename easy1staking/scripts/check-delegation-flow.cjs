@@ -87,6 +87,93 @@ function sourceOracleKit(){
  }
  return{completed,finalRead,cancellation,missWindow,bound,armFinal,finalEvent,readyOnce,readerObserver,taskSnapshot};
 }
+// Q may borrow only the successful healthy path's operational bound for this exact
+// missing-locked-recheck source pair. It supplies timing, never the mutant's semantic verdict.
+function selectCalibrationIdentity(kind,prior,current){
+ for(const key of ["runnerSha256","fixtureSha256","lock","node","dependencies"])assert.deepEqual(prior[key],current[key],"INSTRUMENT_CALIBRATION_ARTIFACT_"+key);
+ assert.deepEqual(Object.keys(prior.source).sort(),Object.keys(current.source).sort(),"INSTRUMENT_CALIBRATION_ARTIFACT_source_keys");
+ for(const key of Object.keys(current.source))if(key!=="controller")assert.deepEqual(prior.source[key],current.source[key],"INSTRUMENT_CALIBRATION_ARTIFACT_source_"+key);
+ assert(typeof prior.buildId==="string"&&prior.buildId.length>0&&typeof current.buildId==="string"&&current.buildId.length>0,"INSTRUMENT_CALIBRATION_ARTIFACT_buildId");
+ let route="same-artifact";
+ if(prior.source.controller===current.source.controller)assert.equal(prior.buildId,current.buildId,"INSTRUMENT_CALIBRATION_ARTIFACT_buildId");
+ else{
+  assert(kind==="Q"&&prior.source.controller==="b1a7f8c4dea8168a75e8fb96180b673d38df9e36c64fe42bda7ba7d6d81ab91e"&&
+   current.source.controller==="33ccb3d83a52ac6c0d917558e1cd8a935da9e8c85f01183b69263b8524949459"&&prior.buildId!==current.buildId,"INSTRUMENT_CALIBRATION_ARTIFACT_source_controller");
+  route="healthy-artifact operational bound";
+ }
+ return{route,sourcePair:route==="same-artifact"?null:"missing-locked-recheck",calibrationBuildId:prior.buildId,currentBuildId:current.buildId,
+  calibrationControllerSha256:prior.source.controller,currentControllerSha256:current.source.controller,calibrationSource:prior.source,currentSource:current.source};
+}
+function readCalibrationData(file,max=10485760){
+ assert(typeof file==="string"&&path.isAbsolute(file),"INSTRUMENT_CALIBRATION_ABSOLUTE_DATA");const real=fs.realpathSync(file);
+ assert(real.startsWith(fs.realpathSync(process.env.TMPDIR)+path.sep),"INSTRUMENT_CALIBRATION_OWNED_DATA");const stat=fs.lstatSync(file);assert(stat.isFile()&&!stat.isSymbolicLink()&&stat.size>0&&stat.size<=max,"INSTRUMENT_CALIBRATION_REGULAR_BOUNDED_DATA");
+ const bytes=fs.readFileSync(real);return{data:JSON.parse(bytes),sha256:sha(bytes),path:real};
+}
+function loadCalibrations(file,current,calibrations){
+ const input=readCalibrationData(file);assert.equal(input.data.schema,1,"INSTRUMENT_CALIBRATION_SCHEMA");assert(Array.isArray(input.data.records)&&input.data.records.length<=2,"INSTRUMENT_CALIBRATION_RECORDS");
+ for(const entry of input.data.records){const prior=readCalibrationData(entry.report),terminal=readCalibrationData(entry.terminal,1048576);assert.equal(prior.sha256,entry.reportSha256,"INSTRUMENT_CALIBRATION_REPORT_HASH");assert.equal(terminal.sha256,entry.terminalSha256,"INSTRUMENT_CALIBRATION_TERMINAL_HASH");
+  const r=prior.data,t=terminal.data;assert(r.passed===true&&t.exit===0,"INSTRUMENT_CALIBRATION_TERMINAL_SUCCESS");
+  assert(Array.isArray(t.argv)&&t.argv[0]===process.execPath&&t.cwd===app&&path.resolve(t.cwd,t.argv[1])===__filename,"INSTRUMENT_CALIBRATION_RUNNER_ARGV");assert(t.argv.includes("--evidence-dir")&&path.resolve(t.argv[t.argv.indexOf("--evidence-dir")+1],"report.json")===prior.path,"INSTRUMENT_CALIBRATION_REPORT_ARGV");
+  for(const c of r.cases){if(!c.calibration)continue;const v=c.calibration,kind=c.name==="account-quiet-recover"?"Q":c.name==="account-automatic-cadence"?"A":null;assert(kind&&c.passed===true&&v.kind===kind,"INSTRUMENT_CALIBRATION_ENDPOINT_CASE");
+   assert(t.argv.includes("--case")&&t.argv[t.argv.indexOf("--case")+1]===c.name,"INSTRUMENT_CALIBRATION_CASE_ARGV");assert(v.clock==="host.performance.now"&&[v.start,v.end,v.durationMs].every(x=>Number.isFinite(x)&&x>=0)&&v.end>=v.start&&v.durationMs===v.end-v.start,"INSTRUMENT_CALIBRATION_CLOCK");
+   assert(v.snapshot?.view?.phase===(kind==="Q"?"review":"ready")&&v.snapshot.view.account===v.account&&v.entries?.completion>=1,"INSTRUMENT_CALIBRATION_PUBLIC_ENDPOINT");
+   if(kind==="Q")assert(v.snapshot.view.review&&v.entries.prepare===1&&v.entries.build===1&&v.entries.source===3&&v.entries.walletRead===3,"INSTRUMENT_CALIBRATION_REVIEW_ENTRIES");
+   else assert(v.completionEntry?.label==="completion"&&Number.isFinite(v.completionEntry.at)&&v.entries.completion-v.beforeEntries?.completion===1&&v.entries.group-v.beforeEntries?.group===1&&v.entries.source-v.beforeEntries?.source===1,"INSTRUMENT_CALIBRATION_ACCEPTED_COMPLETION_ENTRY");
+   const identity=selectCalibrationIdentity(kind,r,current);sourceOracleKit().bound(v.durationMs);calibrations[kind]={...v,identity,provenance:{report:prior.path,reportSha256:prior.sha256,terminal:terminal.path,terminalSha256:terminal.sha256}};
+  }
+ }
+ current.calibrationImports={path:input.path,sha256:input.sha256,records:calibrations};
+}
+// Fixed JSON fixtures are synthetic unit data, not measured latency or provenance.
+// Both the accepted pair and every rejected input pass through the real runtime loader.
+function calibrationSelfTest(){
+ const responses=[],records=[],base=fs.mkdtempSync(path.join(output,"calibration-unit-data-")),copy=structuredClone;
+ const healthy={runnerSha256:"synthetic-unit-runner",fixtureSha256:"synthetic-unit-fixture",lock:"synthetic-unit-lock",node:process.version,dependencies:{unit:"synthetic-unit-dependency"},buildId:"synthetic-healthy-build",
+  source:{controller:"b1a7f8c4dea8168a75e8fb96180b673d38df9e36c64fe42bda7ba7d6d81ab91e","chain-context":"synthetic-unit-chain",guard:"synthetic-unit-guard"}};
+ const fault={...copy(healthy),buildId:"synthetic-fault-build"};fault.source.controller="33ccb3d83a52ac6c0d917558e1cd8a935da9e8c85f01183b69263b8524949459";
+ const valid=(kind="Q")=>{const name=kind==="Q"?"account-quiet-recover":"account-automatic-cadence",account="synthetic-unit-account",entries={prepare:1,build:1,source:3,walletRead:3,completion:1,group:1};
+  return{...copy(healthy),passed:true,cases:[{name,passed:true,calibration:{kind,clock:"host.performance.now",start:100,end:200,durationMs:100,account,snapshot:{view:{phase:kind==="Q"?"review":"ready",account,review:kind==="Q"?{unit:true}:null}},entries,beforeEntries:{completion:0,group:0,source:2},completionEntry:{label:"completion",at:200}}}]};};
+ const accept=(label,prior,current,route)=>{const identity=selectCalibrationIdentity(prior.cases[0].calibration.kind,prior,current);assert.equal(identity.route,route,"INSTRUMENT_CALIBRATION_IDENTITY_"+label);responses.push("CALIBRATION_IDENTITY_"+label);};
+ const exercise=(label,prior,current,expected=null,alter=()=>{},inputAlter=()=>{})=>{
+  const dir=path.join(base,label);fs.mkdirSync(dir);const reportFile=path.join(dir,"report.json"),terminalFile=path.join(dir,"terminal.json"),inputFile=path.join(dir,"input.json");
+  const terminal={exit:0,cwd:app,argv:[process.execPath,__filename,"--evidence-dir",dir,"--case",prior.cases[0].name]};alter(prior,current,terminal);
+  fs.writeFileSync(reportFile,JSON.stringify(prior));fs.writeFileSync(terminalFile,JSON.stringify(terminal));
+  const input={schema:1,records:[{report:reportFile,reportSha256:sha(fs.readFileSync(reportFile)),terminal:terminalFile,terminalSha256:sha(fs.readFileSync(terminalFile))}]};inputAlter(input);fs.writeFileSync(inputFile,JSON.stringify(input));
+  const loaded={};let red=null;try{loadCalibrations(inputFile,current,loaded);}catch(error){assert.equal(error.code,"ERR_ASSERTION","INSTRUMENT_CALIBRATION_LOADER_ASSERTION_"+label);red=error.message.split("\n")[0];}
+  if(expected)assert.equal(red,expected,"INSTRUMENT_CALIBRATION_LOADER_"+label);
+  else{assert.equal(red,null,"INSTRUMENT_CALIBRATION_LOADER_"+label);const kind=prior.cases[0].calibration.kind;assert(loaded[kind],"INSTRUMENT_CALIBRATION_LOADER_RECORD_"+label);assert.equal(loaded[kind].identity.route,current.source.controller===healthy.source.controller?"same-artifact":"healthy-artifact operational bound","INSTRUMENT_CALIBRATION_LOADER_ROUTE_"+label);assert.equal(loaded[kind].identity.calibrationBuildId,prior.buildId);assert.equal(loaded[kind].identity.currentBuildId,current.buildId);assert.deepEqual(loaded[kind].identity.calibrationSource,prior.source);assert.deepEqual(loaded[kind].identity.currentSource,current.source);assert.equal(loaded[kind].identity.calibrationControllerSha256,prior.source.controller);assert.equal(loaded[kind].identity.currentControllerSha256,current.source.controller);assert.equal(loaded[kind].identity.sourcePair,loaded[kind].identity.route==="same-artifact"?null:"missing-locked-recheck");}
+  responses.push("CALIBRATION_LOADER_"+label);records.push({label,syntheticUnitData:true,expected,red,input:inputFile,inputSha256:sha(fs.readFileSync(inputFile)),reportSha256:input.records[0].reportSha256,terminalSha256:input.records[0].terminalSha256});
+ };
+ accept("SAME_ARTIFACT",valid(),copy(healthy),"same-artifact");accept("FIXED_Q_PAIR",valid(),copy(fault),"healthy-artifact operational bound");
+ exercise("same-Q",valid(),copy(healthy));exercise("same-A",valid("A"),copy(healthy));exercise("fixed-Q-pair",valid(),copy(fault));
+ for(const [label,change,expected] of [
+  ["unknown-current",(p,c)=>c.source.controller="unknown","source_controller"],
+  ["wrong-healthy",p=>p.source.controller="unknown","source_controller"],
+  ["second-source",(p,c)=>c.source.guard="changed","source_guard"],
+  ["extra-source-key",(p,c)=>c.source.extra="changed","source_keys"],
+  ["missing-source-key",(p,c)=>delete c.source.guard,"source_keys"],
+  ["same-controller-other-build",(p,c)=>{c.source.controller=p.source.controller;},"buildId"],
+  ["missing-build",p=>delete p.buildId,"buildId"],
+  ["empty-build",p=>p.buildId="","buildId"],
+  ["different-controller-same-build",(p,c)=>c.buildId=p.buildId,"source_controller"]
+ ]){
+  const prior=valid(),current=copy(fault);change(prior,current);
+  assert.throws(()=>selectCalibrationIdentity("Q",prior,current),{code:"ERR_ASSERTION",message:new RegExp("^INSTRUMENT_CALIBRATION_ARTIFACT_"+expected)},"INSTRUMENT_CALIBRATION_IDENTITY_"+label);responses.push("CALIBRATION_IDENTITY_"+label);
+  exercise(label,prior,current,"INSTRUMENT_CALIBRATION_ARTIFACT_"+expected);
+ }
+ assert.throws(()=>selectCalibrationIdentity("A",healthy,fault),{code:"ERR_ASSERTION",message:/^INSTRUMENT_CALIBRATION_ARTIFACT_source_controller/},"INSTRUMENT_CALIBRATION_IDENTITY_A_STRICT");responses.push("CALIBRATION_IDENTITY_A_STRICT");
+ exercise("A-cross-artifact",valid("A"),copy(fault),"INSTRUMENT_CALIBRATION_ARTIFACT_source_controller");
+ for(const key of ["runnerSha256","fixtureSha256","lock","node","dependencies"]){const current=copy(fault);current[key]=key==="dependencies"?{unit:"changed"}:"changed";assert.throws(()=>selectCalibrationIdentity("Q",healthy,current),{code:"ERR_ASSERTION",message:new RegExp("^INSTRUMENT_CALIBRATION_ARTIFACT_"+key)},"INSTRUMENT_CALIBRATION_IDENTITY_"+key);responses.push("CALIBRATION_IDENTITY_"+key);exercise("common-"+key,valid(),current,"INSTRUMENT_CALIBRATION_ARTIFACT_"+key);}
+ for(const [label,expected,alter] of [
+  ["failed-report","TERMINAL_SUCCESS",p=>p.passed=false],["failed-terminal","TERMINAL_SUCCESS",(p,c,t)=>t.exit=1],
+  ["failed-case","ENDPOINT_CASE",p=>p.cases[0].passed=false],["quiet-count-two","REVIEW_ENTRIES",p=>p.cases[0].calibration.entries.walletRead=2],
+  ["wrong-endpoint","PUBLIC_ENDPOINT",p=>p.cases[0].calibration.snapshot.view.phase="ready"],["bad-clock","CLOCK",p=>p.cases[0].calibration.durationMs=101],
+  ["all-cases-argv","CASE_ARGV",(p,c,t)=>t.argv.splice(-2,2,"--cases","all")],["wrong-runner-argv","RUNNER_ARGV",(p,c,t)=>t.argv[1]="other.cjs"],
+  ["wrong-report-argv","REPORT_ARGV",(p,c,t)=>t.argv[t.argv.indexOf("--evidence-dir")+1]=base]
+ ])exercise(label,valid(),copy(fault),"INSTRUMENT_CALIBRATION_"+expected,alter);
+ for(const [field,label] of [["reportSha256","REPORT_HASH"],["terminalSha256","TERMINAL_HASH"]])exercise("bad-"+field,valid(),copy(fault),"INSTRUMENT_CALIBRATION_"+label,()=>{},input=>input.records[0][field]="wrong");
+ return{syntheticUnitData:true,notRuntimeMeasurement:true,responses,records};
+}
 async function sourceOracleSelfTest(){
  const kit=sourceOracleKit(),responses=[],expect=(label,fn)=>{assert(fn(),"INSTRUMENT_"+label);responses.push(label);};
  for(const phase of ["ready","building","assessing","reconciling"])expect("PREPARE_PENDING_"+phase,()=>!kit.completed({phase},{prepareCall:1,prepare:1}));
@@ -148,7 +235,8 @@ async function sourceOracleSelfTest(){
  await mutant("READER_CALLBACK_WIRING","onReleased();","",readerWitness);
  const taskWitness=async k=>{const r={};k.taskSnapshot(r,()=>({phase:"reconciling"}));for(let i=0;i<50&&!r.task;i++)await new Promise(resolve=>setTimeout(resolve,1));return r.task&&r.view?.phase==="reconciling";};
  await mutant("TASK_OWNED_SNAPSHOT","record.view=snapshot();","",taskWitness);
- return{responses,mutants,reader:{receiver:true,resultObject:true,bytes:true,release:true},pendingRejected:true};
+ const calibration=calibrationSelfTest();responses.push(...calibration.responses);
+ return{responses,mutants,calibration,reader:{receiver:true,resultObject:true,bytes:true,release:true},pendingRejected:true};
 }
 if(options["prepare-only"]==="yes"){
  sourceOracleSelfTest().then(result=>{assert(result.responses.length>0,"INSTRUMENT_SOURCE_ORACLE_RESPONDS_MISSING");fs.writeFileSync(path.join(output,"source-oracle-selftest.json"),JSON.stringify(result,null,2));console.log("SOURCE_ORACLE_RESPONDS "+JSON.stringify({responses:result.responses,mutants:result.mutants.map(x=>({name:x.name,redAt:x.redAt,sha256:x.sha256}))}));console.log("PREPARED_SSR_TRIPWIRE "+options.preload);},error=>{console.error(error);process.exitCode=1;});
@@ -235,26 +323,6 @@ async function armPublicInput(page,key,expected,expectedRewards=null){await page
  },{key,expected,expectedRewards});}
 async function publicInput(page,key){const r=(await observeUntil(()=>page.evaluate(key=>window.synthetic.sourceOracles.inputs[key],key),r=>r?.sawNull&&!!r.observed,10000,"PUBLIC_INPUT_PROGRESS_"+key)).value;assert(r.rewardReplies.length>0,"INSTRUMENT_PUBLIC_INPUT_REWARD_REPLY");assert.deepEqual(r.rewardReplies.at(-1).value,r.expectedRewards,"INSTRUMENT_PUBLIC_INPUT_EXACT_REWARD_REPLY");r.changedRewards=JSON.stringify(r.beforeRewards)!==JSON.stringify(r.rewardReplies.at(-1).value);return r;}
 function calibrationBound(kind){const value=calibrations[kind];assert(value,"INSTRUMENT_CALIBRATION_MISSING_"+kind);return oracleKit.bound(value.durationMs);}
-function readCalibrationData(file,max=10485760){
- assert(typeof file==="string"&&path.isAbsolute(file),"INSTRUMENT_CALIBRATION_ABSOLUTE_DATA");const real=fs.realpathSync(file);
- assert(real.startsWith(fs.realpathSync(process.env.TMPDIR)+path.sep),"INSTRUMENT_CALIBRATION_OWNED_DATA");const stat=fs.lstatSync(file);assert(stat.isFile()&&!stat.isSymbolicLink()&&stat.size>0&&stat.size<=max,"INSTRUMENT_CALIBRATION_REGULAR_BOUNDED_DATA");
- const bytes=fs.readFileSync(real);return{data:JSON.parse(bytes),sha256:sha(bytes),path:real};
-}
-function loadCalibrations(file){
- const input=readCalibrationData(file);assert.equal(input.data.schema,1,"INSTRUMENT_CALIBRATION_SCHEMA");assert(Array.isArray(input.data.records)&&input.data.records.length<=2,"INSTRUMENT_CALIBRATION_RECORDS");
- for(const entry of input.data.records){const prior=readCalibrationData(entry.report),terminal=readCalibrationData(entry.terminal,1048576);assert.equal(prior.sha256,entry.reportSha256,"INSTRUMENT_CALIBRATION_REPORT_HASH");assert.equal(terminal.sha256,entry.terminalSha256,"INSTRUMENT_CALIBRATION_TERMINAL_HASH");
-  const r=prior.data,t=terminal.data;assert(r.passed===true&&t.exit===0,"INSTRUMENT_CALIBRATION_TERMINAL_SUCCESS");for(const key of ["runnerSha256","fixtureSha256","buildId","source","lock","node","dependencies"])assert.deepEqual(r[key],report[key],"INSTRUMENT_CALIBRATION_ARTIFACT_"+key);
-  assert(Array.isArray(t.argv)&&t.argv[0]===process.execPath&&t.cwd===app&&path.resolve(t.cwd,t.argv[1])===__filename,"INSTRUMENT_CALIBRATION_RUNNER_ARGV");assert(t.argv.includes("--evidence-dir")&&path.resolve(t.argv[t.argv.indexOf("--evidence-dir")+1],"report.json")===prior.path,"INSTRUMENT_CALIBRATION_REPORT_ARGV");
-  for(const c of r.cases){if(!c.calibration)continue;const v=c.calibration,kind=c.name==="account-quiet-recover"?"Q":c.name==="account-automatic-cadence"?"A":null;assert(kind&&c.passed===true&&v.kind===kind,"INSTRUMENT_CALIBRATION_ENDPOINT_CASE");
-   assert(t.argv.includes("--case")&&t.argv[t.argv.indexOf("--case")+1]===c.name,"INSTRUMENT_CALIBRATION_CASE_ARGV");assert(v.clock==="host.performance.now"&&[v.start,v.end,v.durationMs].every(x=>Number.isFinite(x)&&x>=0)&&v.end>=v.start&&v.durationMs===v.end-v.start,"INSTRUMENT_CALIBRATION_CLOCK");
-   assert(v.snapshot?.view?.phase===(kind==="Q"?"review":"ready")&&v.snapshot.view.account===v.account&&v.entries?.completion>=1,"INSTRUMENT_CALIBRATION_PUBLIC_ENDPOINT");
-   if(kind==="Q")assert(v.snapshot.view.review&&v.entries.prepare===1&&v.entries.build===1&&v.entries.source===3&&v.entries.walletRead===3,"INSTRUMENT_CALIBRATION_REVIEW_ENTRIES");
-   else assert(v.completionEntry?.label==="completion"&&Number.isFinite(v.completionEntry.at)&&v.entries.completion-v.beforeEntries?.completion===1&&v.entries.group-v.beforeEntries?.group===1&&v.entries.source-v.beforeEntries?.source===1,"INSTRUMENT_CALIBRATION_ACCEPTED_COMPLETION_ENTRY");
-   oracleKit.bound(v.durationMs);calibrations[kind]={...v,provenance:{report:prior.path,reportSha256:prior.sha256,terminal:terminal.path,terminalSha256:terminal.sha256}};
-  }
- }
- report.calibrationImports={path:input.path,sha256:input.sha256,records:calibrations};
-}
 report.chunkIdentitySelfTest=chunkSelfTest;
 for(const name of ["controller","wallet-session","coordination","recovery-verifier","builder","guard","crypto","chain-context","wallet-codec","source-cbor","blockfrost-reader","provider-json","cbor","types","messages","submit-reply"]){const file=path.join(app,"src/lib/site/delegation",name+".ts");report.source[name]=fs.existsSync(file)?sha(fs.readFileSync(file)):null;}
 report.source.DelegatePanel=(file=>fs.existsSync(file)?sha(fs.readFileSync(file)):null)(path.join(app,"src/components/site/DelegatePanel.tsx"));
@@ -263,7 +331,7 @@ for(const input of ["src/components/site/WalletPicker.tsx","src/components/site/
 function crash(kind,error){if(report.crashed)return;report.crashed={kind,failure:failureText(error)};for(const pid of descendants(process.pid))try{process.kill(pid,"SIGKILL");}catch{}try{fs.writeFileSync(path.join(output,"report.json"),JSON.stringify(report,null,2));}catch{}process.exit(1);}
 process.on("unhandledRejection",error=>crash("unhandledRejection",error));process.on("uncaughtException",error=>crash("uncaughtException",error));
 report.lock=sha(fs.readFileSync(path.join(app,"package-lock.json")));report.dependencies=Object.fromEntries(["@evolution-sdk/evolution/TransactionBody","@evolution-sdk/evolution/Certificate","@noble/hashes/blake2.js"].map(name=>[name,sha(fs.readFileSync(require.resolve(name)))]));
-if(options.calibration)try{loadCalibrations(options.calibration);}catch(error){throw Error("INSTRUMENT_CALIBRATION_DATA "+failureText(error));}
+if(options.calibration)try{loadCalibrations(options.calibration,report,calibrations);}catch(error){throw Error("INSTRUMENT_CALIBRATION_DATA "+failureText(error));}
 if(options.case==="account-prepare-fresh")calibrationBound("Q");
 async function pickWallet(target,keyboard=false){
  const entry=target.getByRole("button",{name:/^(Connect wallet|Change wallet)$/});
