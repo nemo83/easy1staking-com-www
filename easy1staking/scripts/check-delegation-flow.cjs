@@ -9,7 +9,7 @@ const poolRequestObservers=new Set();
 const fixture=require("./fixtures/delegation-flow.json"),chain=require("./fixtures/chain-context.json"),vectors=require("./fixtures/stake-builder.json").vectors,keys=require("./fixtures/wallet-signature.json");
 // The ledger report with x characters inserted directly before its canary: exactly one byte over the 16384-byte report limit.
 const OVERSIZED=(()=>{const l=fixture.reportReplies.ledger,i=l.indexOf("SYNTHETIC_PRIVATE_CANARY");return l.slice(0,i)+"x".repeat(16385-Buffer.byteLength(l))+l.slice(i);})();assert.equal(Buffer.byteLength(OVERSIZED),16385,"OVERSIZED_BODY_BYTES");
-const args=process.argv.slice(2),options={};while(args.length){const key=args.shift();assert(key.startsWith("--")&&args.length,"Expected --option value");assert(["evidence-dir","playwright","chromium","preload","cases","case","prepare-only"].includes(key.slice(2)),"Unknown option "+key);assert(!Object.prototype.hasOwnProperty.call(options,key.slice(2)),"Repeated option "+key);options[key.slice(2)]=args.shift();}
+const args=process.argv.slice(2),options={};while(args.length){const key=args.shift();assert(key.startsWith("--")&&args.length,"Expected --option value");assert(["evidence-dir","playwright","chromium","preload","cases","case","prepare-only","calibration"].includes(key.slice(2)),"Unknown option "+key);assert(!Object.prototype.hasOwnProperty.call(options,key.slice(2)),"Repeated option "+key);options[key.slice(2)]=args.shift();}
 // Every registered case declares its exact page dispatches and intercepted POSTs; selectors are strict and checked before any build or browser.
 const registered=Object.keys(fixture.expectedCounts);assert.deepEqual([...registered].sort(),[...new Set([...fixture.allCases,...fixture.additionalCases])].sort(),"Every registered case declares counts");assert(fixture.firstCases.every(name=>fixture.allCases.includes(name)),"First cases are registered");
 for(const name of registered){const c=fixture.expectedCounts[name];assert.deepEqual(Object.keys(c).sort(),["posts","submitDispatches"],"Count declaration shape "+name);assert(Number.isSafeInteger(c.posts)&&Number.isSafeInteger(c.submitDispatches)&&c.posts>=0&&c.submitDispatches>=0,"Count declaration values "+name);}
@@ -49,7 +49,110 @@ assert.deepEqual(chunkSelfTest,{encoded:"match",tampered:"mismatch:bytes",dots:"
  undecodable:"identity-error:CHUNK_PATH_UNDECODABLE"},"CHUNK_IDENTITY_RESPONDS");
 console.log("CHUNK_IDENTITY_RESPONDS "+JSON.stringify(chunkSelfTest));
 if(!options.preload){options.preload=path.join(output,"ssr-preload.cjs");fs.writeFileSync(options.preload,`const fs=require('node:fs');global.fetch=async(input,init)=>{const url=String(typeof input==='string'?input:input.url||input);fs.appendFileSync(${JSON.stringify(path.join(output,"server-http.jsonl"))},JSON.stringify({url,method:init?.method||'GET',intercepted:true})+'\\n');if(url.startsWith('https://cardano-mainnet.blockfrost.io/api/v0/')&&(!init?.method||init.method==='GET'))return new Response('{}',{status:503,headers:{'content-type':'application/json'}});throw Error('FORBIDDEN_SERVER_HTTP');};for(const name of ['node:https','node:http','node:tls','node:net','node:dgram']){const m=require(name);for(const key of ['connect','createConnection','request','get','createSocket'])if(typeof m[key]==='function')m[key]=()=>{throw Error('FORBIDDEN_SERVER_SOCKET');};}`);}
-if(options["prepare-only"]==="yes"){console.log("PREPARED_SSR_TRIPWIRE "+options.preload);process.exit(0);}
+// These functions run unchanged in Node selftests and in the page. All snapshots read public views;
+// no sampled DOM phase or timeout can turn an unfinished operation into a completed outcome.
+function sourceOracleKit(){
+ const finite=x=>Number.isFinite(x)&&x>=0;
+ const completed=(view,entries)=>entries.prepareCall>=1&&entries.prepare>=1&&!!view&&
+  !["ready","connecting","assessing","reconciling","building","signing","checking","submitting"].includes(view.phase);
+ const finalRead=(r,id)=>!!r&&r.id===id&&r.status===200&&r.done===true&&r.released===true&&r.task===true&&r.error===null&&r.complete===true;
+ const cancellation=(r,host)=>{
+  if(!r||r.id!==host.id||r.document!==host.document||!r.sameDocument||r.released||!r.task||!r.view||
+   ![r.requestAt,r.sourceAt,r.actionAt,r.abortAt].every(finite)||!finite(host.age)||host.age>=30000)return false;
+  const latency=r.abortAt-r.actionAt,limit=r.asynchronous?8000:1000;
+  return latency>=0&&(r.asynchronous?latency<limit:latency<=limit)&&r.abortAt-r.requestAt>=0&&r.abortAt-r.requestAt<8000&&
+   r.abortAt-r.sourceAt>=0&&r.abortAt-r.sourceAt<8000&&(!r.dispose||finite(r.detachAt));
+ };
+ const missWindow=(age,asynchronous)=>finite(age)?Math.min(asynchronous?8000:1000,9000-age):-1;
+ const bound=duration=>{if(!finite(duration))throw Error("INSTRUMENT_CALIBRATION_DURATION");const ms=Math.max(15000,Math.ceil(3*duration+5000));if(ms>45000)throw Error("INSTRUMENT_CALIBRATION_CAP");return ms;};
+ function armFinal(oracle,binding){if(oracle.finalArm)throw Error("INSTRUMENT_FINAL_READ_ALREADY_ARMED");oracle.finalArm={sourceAt:binding.sourceAt,metadataId:binding.id};return{...oracle.finalArm,document:oracle.document};}
+ function finalEvent(oracle,event){if(!oracle.finalArm||event.path!=="/api/v0/blocks/latest"||event.sourceAt!==oracle.finalArm.sourceAt||event.id<=oracle.finalArm.metadataId)return null;
+  const r={id:event.id,status:null,done:false,released:false,task:false,error:null,complete:false,sourceAt:event.sourceAt,document:oracle.document,armed:true};oracle.finalReads.push(r);oracle.finalArm=null;return r;
+ }
+ function readyOnce(controller,qualify,action,snapshot,enqueue=queueMicrotask){
+  const record={fired:0,emission:null,continuation:null};let off=()=>{},closed=false;
+  off=controller.subscribe(()=>{const view=controller.getView();if(closed||!qualify(view))return;closed=true;off();record.fired++;record.emission=snapshot();action();enqueue(()=>{record.continuation=snapshot();});});
+  return{record,stop(){closed=true;off();}};
+ }
+ // The receiver, original read result object, bytes, errors and release return all pass through.
+ function readerObserver(reader,record,onReleased){
+  return new Proxy(reader,{get(target,key){const value=Reflect.get(target,key,target);
+   if(key==="read")return function(...args){const promise=Reflect.apply(value,target,args);return promise.then(result=>{if(result.done)record.done=true;else if(result.value instanceof Uint8Array)(record.parts??=[]).push(Array.from(result.value));else record.error="non-byte-part";return result;},error=>{record.error=String(error);throw error;});};
+   if(key==="releaseLock")return function(...args){try{const result=Reflect.apply(value,target,args);record.released=true;onReleased();return result;}catch(error){record.error=String(error);throw error;}};
+   return typeof value==="function"?value.bind(target):value;
+  }});
+ }
+ function taskSnapshot(record,snapshot,Channel=MessageChannel){
+  const channel=new Channel();channel.port1.onmessage=()=>{try{record.view=snapshot();record.task=true;}catch(error){record.error=String(error);}finally{channel.port1.close();channel.port2.close();}};channel.port2.postMessage(null);
+ }
+ return{completed,finalRead,cancellation,missWindow,bound,armFinal,finalEvent,readyOnce,readerObserver,taskSnapshot};
+}
+async function sourceOracleSelfTest(){
+ const kit=sourceOracleKit(),responses=[],expect=(label,fn)=>{assert(fn(),"INSTRUMENT_"+label);responses.push(label);};
+ for(const phase of ["ready","building","assessing","reconciling"])expect("PREPARE_PENDING_"+phase,()=>!kit.completed({phase},{prepareCall:1,prepare:1}));
+ expect("PREPARE_ENTRY_REQUIRED",()=>!kit.completed({phase:"refused"},{prepareCall:0,prepare:1})&&!kit.completed({phase:"refused"},{prepareCall:1,prepare:0}));
+ expect("PREPARE_HEALTHY_AND_WRONG_COMPLETED",()=>kit.completed({phase:"refused"},{prepareCall:1,prepare:1})&&kit.completed({phase:"review"},{prepareCall:1,prepare:1}));
+ const full={id:7,status:200,done:true,released:true,task:true,error:null,complete:true};expect("FINAL_READ_COMPLETE",()=>kit.finalRead(full,7));
+ for(const [field,value] of [["done",false],["released",false],["task",false],["id",8],["status",500],["error","partial"],["complete",false]])expect("FINAL_READ_"+field,()=>!kit.finalRead({...full,[field]:value},7));
+ const bytes=new Uint8Array([1,2,3]),part={done:false,value:bytes},done={done:true},reader={n:0,read(){assert.equal(this,reader);return Promise.resolve(this.n++?done:part);},releaseLock(){assert.equal(this,reader);return 19;}},r={error:null};let released=0;
+ const observed=kit.readerObserver(reader,r,()=>released++);assert.equal(await observed.read(),part,"INSTRUMENT_READER_RESULT_IDENTITY");assert.equal(part.value,bytes,"INSTRUMENT_READER_BYTES_IDENTITY");assert.equal(await observed.read(),done,"INSTRUMENT_READER_DONE_IDENTITY");assert.equal(observed.releaseLock(),19,"INSTRUMENT_READER_RELEASE_RESULT");expect("READER_PASSTHROUGH",()=>r.done&&r.released&&released===1);
+ const readError=Error("reader sentinel"),releaseError=Error("release sentinel"),failed={read(){assert.equal(this,failed);return Promise.reject(readError);},releaseLock(){assert.equal(this,failed);throw releaseError;}},failedRecord={error:null},failedObserver=kit.readerObserver(failed,failedRecord,()=>{throw Error("INSTRUMENT_FAILED_RELEASE_CALLBACK");});
+ await assert.rejects(failedObserver.read(),error=>error===readError,"INSTRUMENT_READER_ORIGINAL_REJECTION");assert.throws(()=>failedObserver.releaseLock(),error=>error===releaseError,"INSTRUMENT_READER_ORIGINAL_RELEASE_ERROR");expect("READER_FAILURE_PASSTHROUGH",()=>failedRecord.released!==true);
+ const task={};kit.taskSnapshot(task,()=>({phase:"reconciling"}));await new Promise(resolve=>setImmediate(resolve));for(let i=0;i<20&&!task.task;i++)await new Promise(resolve=>setTimeout(resolve,1));expect("TASK_CALLBACK_SNAPSHOT",()=>task.task&&task.view.phase==="reconciling");
+ const listeners=new Set(),controller={getView:()=>({phase:"ready"}),subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn);}},queued=[];let actions=0;
+ const once=kit.readyOnce(controller,v=>v.phase==="ready",()=>actions++,()=>({phase:"refused"}),fn=>queued.push(fn));for(const fn of [...listeners]){fn();fn();}expect("READY_BEFORE_CONTINUATION",()=>once.record.fired===1&&actions===1&&once.record.continuation===null&&listeners.size===0);queued.shift()();expect("READY_ONE_SHOT_CONTINUATION",()=>once.record.continuation.phase==="refused"&&queued.length===0);once.stop();
+ const cancel={id:7,document:"doc",sameDocument:true,released:false,task:true,view:{phase:"refused"},requestAt:100,sourceAt:90,actionAt:200,abortAt:300,asynchronous:false},host={id:7,document:"doc",age:100};expect("CANCEL_VALID",()=>kit.cancellation(cancel,host));
+ for(const [field,value] of [["id",8],["document","other"],["sameDocument",false],["released",true],["task",false],["requestAt",-1],["sourceAt",-1],["abortAt",1300],["actionAt",400]])expect("CANCEL_"+field,()=>!kit.cancellation({...cancel,[field]:value},host));
+ expect("CANCEL_STAGE_DEADLINE",()=>!kit.cancellation(cancel,{...host,age:30000}));expect("CANCEL_REQUEST_DEADLINE",()=>!kit.cancellation({...cancel,requestAt:0,sourceAt:0,actionAt:7900,abortAt:8000},host));expect("CANCEL_SOURCE_DEADLINE",()=>!kit.cancellation({...cancel,requestAt:7990,sourceAt:0,actionAt:7990,abortAt:8000},host));expect("CANCEL_DISPOSE_DETACH",()=>!kit.cancellation({...cancel,dispose:true},host));
+ expect("MISS_READ_LIFETIME",()=>kit.missWindow(8999,true)===1&&kit.missWindow(9000,true)<=0&&kit.missWindow(100,false)===1000);expect("FIXED_CALIBRATION_FORMULA",()=>kit.bound(100)===15000&&kit.bound(10000)===35000);
+ // Mutate the actual function source used by the page, then require its witness to fail
+ // at the named instrument assertion. Definitions and executed bytes are retained as data.
+ const mutants=[],source=sourceOracleKit.toString();
+ const mutant=async(name,old,replacement,witness)=>{
+  assert.equal(source.split(old).length,2,"INSTRUMENT_MUTANT_UNIQUE_"+name);const changed=source.replace(old,replacement),candidate=Function("return ("+changed+")")()();let red=null;
+  try{assert(await witness(candidate),"INSTRUMENT_"+name);}catch(error){assert.equal(error.code,"ERR_ASSERTION","INSTRUMENT_MUTANT_ASSERTION_"+name);assert.equal(error.message,"INSTRUMENT_"+name,"INSTRUMENT_MUTANT_PRIMARY_"+name);red=error.message;}
+  assert(red,"INSTRUMENT_MUTANT_SURVIVED_"+name);mutants.push({name,old,replacement,source:changed,sha256:sha(changed),redAt:red});responses.push("MUTANT_"+name);
+ };
+ await mutant("PREPARE_TRUE_ENTRY","entries.prepareCall>=1&&","true&&",k=>!k.completed({phase:"refused"},{prepareCall:0,prepare:1}));
+ await mutant("PREPARE_LEASE_ENTRY","entries.prepare>=1&&","true&&",k=>!k.completed({phase:"review"},{prepareCall:1,prepare:0}));
+ for(const phase of ["ready","connecting","assessing","reconciling","building","signing","checking","submitting"])await mutant("PREPARE_PENDING_GATE_"+phase,JSON.stringify(phase),JSON.stringify("removed-"+phase),k=>!k.completed({phase},{prepareCall:1,prepare:1}));
+ for(const [name,old,replacement,bad] of [
+  ["REQUEST","r.id===id&&","true&&",{id:8}],["STATUS","r.status===200&&","true&&",{status:500}],
+  ["DONE","r.done===true&&","true&&",{done:false}],["RELEASE","r.released===true&&","true&&",{released:false}],
+  ["TASK","r.task===true&&","true&&",{task:false}],["ERROR","r.error===null&&","true&&",{error:"partial"}],
+  ["COMPLETE","r.complete===true","true",{complete:false}]
+ ])await mutant("FINAL_READ_GATE_"+name,old,replacement,k=>!k.finalRead({...full,...bad},7));
+ for(const [name,old,replacement,bad,badHost] of [
+  ["REQUEST","r.id!==host.id||","",{id:8}], ["DOCUMENT","r.document!==host.document||","",{document:"other"}],
+  ["DOCUMENT_LOSS","!r.sameDocument||","",{sameDocument:false}], ["POST_RELEASE","r.released||","",{released:true}],
+  ["TASK","!r.task||","",{task:false}], ["SNAPSHOT","!r.view||","",{view:null}],
+  ["PAGE_CLOCK","![r.requestAt,r.sourceAt,r.actionAt,r.abortAt].every(finite)||","",{requestAt:-1}],
+  ["STAGE_AGE","host.age>=30000","false",{}, {age:30000}],
+  ["SYNC_LATENCY","latency<=limit","true",{abortAt:1300}], ["ASYNC_LATENCY","latency<limit","true",{asynchronous:true,requestAt:4000,sourceAt:4000,actionAt:0,abortAt:8000}],
+  ["ACTION_ORDER","latency>=0&&","true&&",{actionAt:400}],
+  ["REQUEST_DEADLINE","r.abortAt-r.requestAt<8000&&","true&&",{requestAt:0,sourceAt:7900,actionAt:7900,abortAt:8000}],
+  ["SOURCE_DEADLINE","r.abortAt-r.sourceAt<8000&&","true&&",{requestAt:7900,sourceAt:0,actionAt:7900,abortAt:8000}],
+  ["DISPOSE_DETACH","(!r.dispose||finite(r.detachAt))","true",{dispose:true}]
+ ])await mutant("CANCEL_GATE_"+name,old,replacement,k=>!k.cancellation({...cancel,...bad},{...host,...badHost}));
+ const armWitness=k=>{const o={document:"doc",finalReads:[]};k.armFinal(o,{sourceAt:100,id:5});assert.equal(k.finalEvent(o,{path:"/other",sourceAt:100,id:6}),null,"INSTRUMENT_ARM_IGNORES_OTHER");const r=k.finalEvent(o,{path:"/api/v0/blocks/latest",sourceAt:100,id:7});return r?.armed&&r.id===7&&o.finalReads[0]===r&&o.finalArm===null;};
+ expect("FINAL_READ_RUNTIME_ARM_RECORD",()=>armWitness(kit));
+ await mutant("FINAL_READ_RUNTIME_ARM_MISSING","oracle.finalArm={sourceAt:binding.sourceAt,metadataId:binding.id};","oracle.finalArm=null;",armWitness);
+ await mutant("FINAL_READ_RUNTIME_RECORD_MISSING","oracle.finalReads.push(r);","",armWitness);
+ const oneShotWitness=k=>{const listeners=new Set(),queue=[],c={getView:()=>({phase:"ready"}),subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn);}};let actions=0;const o=k.readyOnce(c,()=>true,()=>actions++,()=>({phase:"refused"}),fn=>queue.push(fn));for(const fn of [...listeners]){fn();fn();}const before=o.record.continuation===null&&o.record.fired===1&&actions===1;queue.forEach(fn=>fn());o.stop();return before&&o.record.continuation?.phase==="refused"&&listeners.size===0;};
+ await mutant("READY_ONE_SHOT_GATE","if(closed||!qualify(view))return;","if(!qualify(view))return;",oneShotWitness);
+ await mutant("READY_QUEUE_LANDMARK","enqueue(()=>{record.continuation=snapshot();});","record.continuation=snapshot();",oneShotWitness);
+ const readerWitness=async k=>{const part={done:false,value:new Uint8Array([9,8])},done={done:true},record={error:null};let callbacks=0;const original={n:0,read(){if(this!==original)return Promise.resolve({done:false});return Promise.resolve(this.n++?done:part);},releaseLock(){return this===original?11:0;}};const r=k.readerObserver(original,record,()=>callbacks++);return await r.read()===part&&await r.read()===done&&r.releaseLock()===11&&record.done&&record.released&&callbacks===1;};
+ await mutant("READER_RECEIVER","const promise=Reflect.apply(value,target,args);","const promise=Reflect.apply(value,{},args);",readerWitness);
+ await mutant("READER_DONE_WIRING","record.done=true","record.done=false",readerWitness);
+ await mutant("READER_RELEASE_WIRING","record.released=true","record.released=false",readerWitness);
+ await mutant("READER_CALLBACK_WIRING","onReleased();","",readerWitness);
+ const taskWitness=async k=>{const r={};k.taskSnapshot(r,()=>({phase:"reconciling"}));for(let i=0;i<50&&!r.task;i++)await new Promise(resolve=>setTimeout(resolve,1));return r.task&&r.view?.phase==="reconciling";};
+ await mutant("TASK_OWNED_SNAPSHOT","record.view=snapshot();","",taskWitness);
+ return{responses,mutants,reader:{receiver:true,resultObject:true,bytes:true,release:true},pendingRejected:true};
+}
+if(options["prepare-only"]==="yes"){
+ sourceOracleSelfTest().then(result=>{assert(result.responses.length>0,"INSTRUMENT_SOURCE_ORACLE_RESPONDS_MISSING");fs.writeFileSync(path.join(output,"source-oracle-selftest.json"),JSON.stringify(result,null,2));console.log("SOURCE_ORACLE_RESPONDS "+JSON.stringify({responses:result.responses,mutants:result.mutants.map(x=>({name:x.name,redAt:x.redAt,sha256:x.sha256}))}));console.log("PREPARED_SSR_TRIPWIRE "+options.preload);},error=>{console.error(error);process.exitCode=1;});
+}else{
 for(const name of ["playwright","chromium"])assert(typeof options[name]==="string"&&path.isAbsolute(options[name]),"Expected absolute --"+name);
 assert(fs.statSync(options.playwright).isDirectory(),"Playwright must be an existing package directory");
 const playwrightMetadata=path.join(options.playwright,"package.json");
@@ -86,10 +189,23 @@ async function observeAccountEntries(page,record){
  for(const file of files){const code=fs.readFileSync(path.join(app,".next/static/chunks",file),"utf8"),builder=code.match(/buildStakeTransaction:\(\)=>[$\w]+/),needs=Object.values(predicates).some(p=>p(code));if(!builder&&!needs&&!/\brecheck:/.test(code))continue;
   const tree=ts.createSourceFile(file,code,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS),nodes=[],walletReads=[];const walk=n=>{if((ts.isFunctionDeclaration(n)||ts.isFunctionExpression(n)||ts.isArrowFunction(n))&&n.body&&ts.isBlock(n.body))nodes.push(n);if(ts.isPropertyAssignment(n)&&n.name.getText(tree)==="recheck"&&ts.isIdentifier(n.initializer)){let owner=n.parent;while(owner&&!ts.isFunctionLike(owner))owner=owner.parent;if(owner?.body)walletReads.push({name:n.initializer.text,owner});}ts.forEachChild(n,walk);};walk(tree);
   for(const value of walletReads){const hits=nodes.filter(n=>n.name?.text===value.name&&n.parent===value.owner.body);assert.equal(hits.length,1,"WALLET_RECHECK_FUNCTION_ANCHOR_UNIQUE");const n=hits[0];definitions.push({label:"walletRead",file,start:n.body.statements[0].getStart(tree),bytes:n.end-n.pos,sha256:sha(n.getText(tree))});}
-  for(const [label,predicate] of Object.entries(predicates)){const hits=nodes.filter(n=>predicate(n.getText(tree))).sort((a,b)=>a.end-a.pos-(b.end-b.pos));if(hits.length){const n=hits[0];definitions.push({label,file,start:n.body.statements[label==="stage"?1:label==="group"?2:0]?.getStart(tree)??n.body.getStart(tree)+1,parameter:n.parameters[0]?.name.getText(tree),sourceParameter:n.parameters[2]?.name.getText(tree),bytes:n.end-n.pos,sha256:sha(n.getText(tree))});}}
+  for(const [label,predicate] of Object.entries(predicates)){const hits=nodes.filter(n=>predicate(n.getText(tree))).sort((a,b)=>a.end-a.pos-(b.end-b.pos));if(hits.length){const n=hits[0];definitions.push({label,file,start:n.body.statements[label==="stage"?1:label==="group"?2:0]?.getStart(tree)??n.body.getStart(tree)+1,parameter:n.parameters[0]?.name.getText(tree),sourceParameter:n.parameters[2]?.name.getText(tree),bytes:n.end-n.pos,sha256:sha(n.getText(tree))});
+   if(label==="prepare"){
+    let enclosing=n.parent;while(enclosing&&!ts.isFunctionLike(enclosing))enclosing=enclosing.parent;
+    assert(enclosing?.body&&ts.isBlock(enclosing.body),"INSTRUMENT_PREPARE_CALL_ENCLOSING_FUNCTION");
+    let lease=0,readyAdmission=0;const scan=node=>{if(node!==enclosing&&ts.isFunctionLike(node))return;
+     if(ts.isCallExpression(node)&&ts.isPropertyAccessExpression(node.expression)&&node.expression.name.text==="withNewOperation")lease++;
+     if(ts.isBinaryExpression(node)&&[ts.SyntaxKind.ExclamationEqualsEqualsToken,ts.SyntaxKind.ExclamationEqualsToken].includes(node.operatorToken.kind)&&
+      [node.left,node.right].some(x=>ts.isStringLiteral(x)&&x.text==="ready"))readyAdmission++;
+     ts.forEachChild(node,scan);};scan(enclosing);
+    assert.equal(lease,1,"INSTRUMENT_PREPARE_CALL_LEASE_ANCHOR_UNIQUE");assert.equal(readyAdmission,1,"INSTRUMENT_PREPARE_CALL_READY_ADMISSION_UNIQUE");
+    const first=enclosing.body.statements.find(statement=>!ts.isEmptyStatement(statement));assert(first,"INSTRUMENT_PREPARE_CALL_STATEMENT_ZERO");
+    definitions.push({label:"prepareCall",file,start:first.getStart(tree),functionStart:enclosing.getStart(tree),functionEnd:enclosing.end,leaseCallbackStart:n.getStart(tree),anchors:{withNewOperation:lease,readyInequality:readyAdmission},bytes:enclosing.end-enclosing.pos,sha256:sha(enclosing.getText(tree))});
+   }
+  }}
   if(builder){const name=builder[0].split("=>")[1],hits=nodes.filter(n=>n.name?.text===name);assert.equal(hits.length,1,"BUILD_ENTRY_ANCHOR_UNIQUE");const n=hits[0];definitions.push({label:"build",file,start:n.body.statements[0].getStart(tree),bytes:n.end-n.pos,sha256:sha(n.getText(tree))});}
  }
- for(const label of [...Object.keys(predicates),"build","walletRead"])assert.equal(definitions.filter(x=>x.label===label).length,1,"ACCOUNT_ENTRY_ANCHOR_UNIQUE "+label);
+ for(const label of [...Object.keys(predicates),"prepareCall","build","walletRead"])assert.equal(definitions.filter(x=>x.label===label).length,1,"ACCOUNT_ENTRY_ANCHOR_UNIQUE "+label);
  const cdp=await page.context().newCDPSession(page),counts=Object.fromEntries(definitions.map(x=>[x.label,0])),events=[],faults=[],pending=new Set(),ids=new Map();let active=true;
  await cdp.send("Debugger.enable");for(const d of definitions){const result=await cdp.send("Debugger.setBreakpointByUrl",{urlRegex:"/_next/static/chunks/"+d.file.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+"$",lineNumber:0,columnNumber:d.start});ids.set(result.breakpointId,d);}
  cdp.on("Debugger.paused",event=>{const task=(async()=>{try{for(const id of event.hitBreakpoints||[]){const definition=ids.get(id),label=definition?.label;if(label&&active){counts[label]++;const expression=label==="stage"?"JSON.stringify({clock:Date.now(),deadline:"+definition.parameter+".deadline,kind:"+definition.parameter+".kind,revision:"+definition.parameter+".revision,credential:"+definition.parameter+".credential,token:"+definition.parameter+".token})":label==="source"?"JSON.stringify({clock:Date.now(),token:"+definition.sourceParameter+"?.token??null,kind:"+definition.sourceParameter+"?.kind??null,aborted:"+definition.sourceParameter+"?.abort.signal.aborted??false})":"Date.now()";const value=await cdp.send("Debugger.evaluateOnCallFrame",{callFrameId:event.callFrames[0].callFrameId,expression,returnByValue:true});const measured=label==="stage"||label==="source"?JSON.parse(value.result.value):{clock:value.result.value};events.push({label,at:Date.now(),...measured});if(label==="stage")assert(measured.deadline-measured.clock>34900&&measured.deadline-measured.clock<=35000,"ACTUAL_SOURCE_GROUP_DEADLINE_35000");}}}catch(error){faults.push(failureText(error));}finally{await cdp.send("Debugger.resume").catch(()=>{});}})();pending.add(task);task.finally(()=>pending.delete(task));});
@@ -100,6 +216,45 @@ async function freePort(port=0){const s=net.createServer();s.listen(port,"127.0.
 function failureText(error){return(error instanceof assert.AssertionError&&!error.generatedMessage?String(error.message):String(error?.name||"Error")+": "+String(error?.message??error)).split("\n")[0];}
 function descendants(pid){try{return fs.readFileSync(`/proc/${pid}/task/${pid}/children`,"utf8").trim().split(/\s+/).filter(Boolean).map(Number).flatMap(p=>[p,...descendants(p)]);}catch{return[];}}
 const report={runnerSha256:sha(fs.readFileSync(__filename)),fixtureSha256:sha(fs.readFileSync(path.join(__dirname,'fixtures/delegation-flow.json'))),node:process.version,source:{},cases:[],chunks:[],unexpected:[],errors:[],cleanup:{},buildId:fs.readFileSync(path.join(app,".next/BUILD_ID"),"utf8").trim()};
+const oracleKit=sourceOracleKit(),calibrations={};
+async function publicSnapshot(page){return page.evaluate(()=>window.synthetic.oracleSnapshot());}
+async function observeUntil(read,predicate,ms,label){
+ const start=performance.now();let value;do{value=await read();if(predicate(value))return{value,start,end:performance.now()};await new Promise(resolve=>setTimeout(resolve,20));}while(performance.now()-start<ms);
+ const error=Error("INSTRUMENT_"+label);error.observation=value;throw error;
+}
+async function bindPublicController(page){await page.evaluate(()=>{let fiber=Object.entries(document.getElementById('delegate')).find(([k])=>k.startsWith('__reactFiber$'))?.[1];for(;fiber;fiber=fiber.return)for(let h=fiber.memoizedState;h;h=h.next){const c=h.memoizedState?.current;if(c?.getView&&c?.approve){window.synthetic.oracleBind(c);window.synthetic.publicController=c;return;}}throw Error('INSTRUMENT_PUBLIC_CONTROLLER_MISSING');});}
+async function armReadyContinuation(page,key,account,action){await page.evaluate(({key,account,action})=>{
+ const s=window.synthetic,c=s.publicController,kit=window.syntheticOracleFactory();if(!c)throw Error("INSTRUMENT_READY_CONTROLLER_MISSING");
+ const observer=kit.readyOnce(c,v=>v.phase==="ready"&&(!account||v.account===account),()=>{if(action==="cancel")c.cancel();else if(action){s.address=action.addressHex;s.utxo="82825820"+action.funding+"00825839"+action.addressHex+"1a05f5e100";}},()=>s.oracleSnapshot());
+ s.sourceOracles.continuations[key]=observer.record;(s.oracleCleanups??=[]).push(()=>observer.stop());
+ },{key,account,action});}
+async function readyContinuation(page,key){return(await observeUntil(()=>page.evaluate(key=>window.synthetic.sourceOracles.continuations[key],key),r=>r?.fired===1&&!!r.continuation,10000,"READY_CONTINUATION_"+key)).value;}
+async function armPublicInput(page,key,expected,expectedRewards=null){await page.evaluate(({key,expected,expectedRewards})=>{
+ const s=window.synthetic,c=s.publicController,beforeRewards=s.sourceOracles.rewardReplies.at(-1)?.value??[],r={key,expected,beforeRewards,expectedRewards:expectedRewards??beforeRewards,sawNull:false,observed:null,rewardStart:s.sourceOracles.rewardReplies.length},read=()=>{const v=c.getView();if(v.account===null)r.sawNull=true;else if(r.sawNull&&v.account===expected){r.observed=s.oracleSnapshot();r.rewardReplies=s.sourceOracles.rewardReplies.slice(r.rewardStart);off();}};
+ let off=c.subscribe(read);s.sourceOracles.inputs[key]=r;(s.oracleCleanups??=[]).push(off);
+ },{key,expected,expectedRewards});}
+async function publicInput(page,key){const r=(await observeUntil(()=>page.evaluate(key=>window.synthetic.sourceOracles.inputs[key],key),r=>r?.sawNull&&!!r.observed,10000,"PUBLIC_INPUT_PROGRESS_"+key)).value;assert(r.rewardReplies.length>0,"INSTRUMENT_PUBLIC_INPUT_REWARD_REPLY");assert.deepEqual(r.rewardReplies.at(-1).value,r.expectedRewards,"INSTRUMENT_PUBLIC_INPUT_EXACT_REWARD_REPLY");r.changedRewards=JSON.stringify(r.beforeRewards)!==JSON.stringify(r.rewardReplies.at(-1).value);return r;}
+function calibrationBound(kind){const value=calibrations[kind];assert(value,"INSTRUMENT_CALIBRATION_MISSING_"+kind);return oracleKit.bound(value.durationMs);}
+function readCalibrationData(file,max=10485760){
+ assert(typeof file==="string"&&path.isAbsolute(file),"INSTRUMENT_CALIBRATION_ABSOLUTE_DATA");const real=fs.realpathSync(file);
+ assert(real.startsWith(fs.realpathSync(process.env.TMPDIR)+path.sep),"INSTRUMENT_CALIBRATION_OWNED_DATA");const stat=fs.lstatSync(file);assert(stat.isFile()&&!stat.isSymbolicLink()&&stat.size>0&&stat.size<=max,"INSTRUMENT_CALIBRATION_REGULAR_BOUNDED_DATA");
+ const bytes=fs.readFileSync(real);return{data:JSON.parse(bytes),sha256:sha(bytes),path:real};
+}
+function loadCalibrations(file){
+ const input=readCalibrationData(file);assert.equal(input.data.schema,1,"INSTRUMENT_CALIBRATION_SCHEMA");assert(Array.isArray(input.data.records)&&input.data.records.length<=2,"INSTRUMENT_CALIBRATION_RECORDS");
+ for(const entry of input.data.records){const prior=readCalibrationData(entry.report),terminal=readCalibrationData(entry.terminal,1048576);assert.equal(prior.sha256,entry.reportSha256,"INSTRUMENT_CALIBRATION_REPORT_HASH");assert.equal(terminal.sha256,entry.terminalSha256,"INSTRUMENT_CALIBRATION_TERMINAL_HASH");
+  const r=prior.data,t=terminal.data;assert(r.passed===true&&t.exit===0,"INSTRUMENT_CALIBRATION_TERMINAL_SUCCESS");for(const key of ["runnerSha256","fixtureSha256","buildId","source","lock","node","dependencies"])assert.deepEqual(r[key],report[key],"INSTRUMENT_CALIBRATION_ARTIFACT_"+key);
+  assert(Array.isArray(t.argv)&&t.argv[0]===process.execPath&&t.cwd===app&&path.resolve(t.cwd,t.argv[1])===__filename,"INSTRUMENT_CALIBRATION_RUNNER_ARGV");assert(t.argv.includes("--evidence-dir")&&path.resolve(t.argv[t.argv.indexOf("--evidence-dir")+1],"report.json")===prior.path,"INSTRUMENT_CALIBRATION_REPORT_ARGV");
+  for(const c of r.cases){if(!c.calibration)continue;const v=c.calibration,kind=c.name==="account-quiet-recover"?"Q":c.name==="account-automatic-cadence"?"A":null;assert(kind&&c.passed===true&&v.kind===kind,"INSTRUMENT_CALIBRATION_ENDPOINT_CASE");
+   assert(t.argv.includes("--case")&&t.argv[t.argv.indexOf("--case")+1]===c.name,"INSTRUMENT_CALIBRATION_CASE_ARGV");assert(v.clock==="host.performance.now"&&[v.start,v.end,v.durationMs].every(x=>Number.isFinite(x)&&x>=0)&&v.end>=v.start&&v.durationMs===v.end-v.start,"INSTRUMENT_CALIBRATION_CLOCK");
+   assert(v.snapshot?.view?.phase===(kind==="Q"?"review":"ready")&&v.snapshot.view.account===v.account&&v.entries?.completion>=1,"INSTRUMENT_CALIBRATION_PUBLIC_ENDPOINT");
+   if(kind==="Q")assert(v.snapshot.view.review&&v.entries.prepare===1&&v.entries.build===1&&v.entries.source===3&&v.entries.walletRead===3,"INSTRUMENT_CALIBRATION_REVIEW_ENTRIES");
+   else assert(v.completionEntry?.label==="completion"&&Number.isFinite(v.completionEntry.at)&&v.entries.completion-v.beforeEntries?.completion===1&&v.entries.group-v.beforeEntries?.group===1&&v.entries.source-v.beforeEntries?.source===1,"INSTRUMENT_CALIBRATION_ACCEPTED_COMPLETION_ENTRY");
+   oracleKit.bound(v.durationMs);calibrations[kind]={...v,provenance:{report:prior.path,reportSha256:prior.sha256,terminal:terminal.path,terminalSha256:terminal.sha256}};
+  }
+ }
+ report.calibrationImports={path:input.path,sha256:input.sha256,records:calibrations};
+}
 report.chunkIdentitySelfTest=chunkSelfTest;
 for(const name of ["controller","wallet-session","coordination","recovery-verifier","builder","guard","crypto","chain-context","wallet-codec","source-cbor","blockfrost-reader","provider-json","cbor","types","messages","submit-reply"]){const file=path.join(app,"src/lib/site/delegation",name+".ts");report.source[name]=fs.existsSync(file)?sha(fs.readFileSync(file)):null;}
 report.source.DelegatePanel=(file=>fs.existsSync(file)?sha(fs.readFileSync(file)):null)(path.join(app,"src/components/site/DelegatePanel.tsx"));
@@ -108,6 +263,8 @@ for(const input of ["src/components/site/WalletPicker.tsx","src/components/site/
 function crash(kind,error){if(report.crashed)return;report.crashed={kind,failure:failureText(error)};for(const pid of descendants(process.pid))try{process.kill(pid,"SIGKILL");}catch{}try{fs.writeFileSync(path.join(output,"report.json"),JSON.stringify(report,null,2));}catch{}process.exit(1);}
 process.on("unhandledRejection",error=>crash("unhandledRejection",error));process.on("uncaughtException",error=>crash("uncaughtException",error));
 report.lock=sha(fs.readFileSync(path.join(app,"package-lock.json")));report.dependencies=Object.fromEntries(["@evolution-sdk/evolution/TransactionBody","@evolution-sdk/evolution/Certificate","@noble/hashes/blake2.js"].map(name=>[name,sha(fs.readFileSync(require.resolve(name)))]));
+if(options.calibration)try{loadCalibrations(options.calibration);}catch(error){throw Error("INSTRUMENT_CALIBRATION_DATA "+failureText(error));}
+if(options.case==="account-prepare-fresh")calibrationBound("Q");
 async function pickWallet(target,keyboard=false){
  const entry=target.getByRole("button",{name:/^(Connect wallet|Change wallet)$/});
  await entry.waitFor();assert.equal(await entry.count(),1,"STRICT_PICKER_SINGLE_ENTRY");await entry.click();
@@ -319,9 +476,16 @@ async function main(){
      if(name==="invalid-signature")witness=witness.slice(0,-2)+(witness.endsWith("00")?"01":"00");
      record.signatures.push({bodyHex:expectedBody,txId:expectedId,unsigned,fee:golden.fee,deposit:golden.deposit,witness,signedHex:"84"+expectedBody+witness+"f5f6"});return witness;
     });
-    await context.addInitScript(({baseTime,chain,mode,delay,pendingRecord})=>{
+    const installPageInputs=({baseTime,chain,mode,delay,pendingRecord})=>{
      const NativeDate=Date,realStart=NativeDate.now();class ObservedDate extends NativeDate{constructor(...args){if(args.length)super(...args);else super(baseTime+NativeDate.now()-realStart+(window.synthetic?.clockDeltaMs||0));}static now(){return baseTime+NativeDate.now()-realStart+(window.synthetic?.clockDeltaMs||0);}}window.Date=ObservedDate;
      const state=window.synthetic={realStart,submitDispatches:0,enableCalls:0,signCalls:0,replyAt:null,signAt:null,mode,release:null,tripwires:[],postReadIndex:0,clockDeltaMs:0,network:mode==="wrong-network"?0:1,address:mode==="unsupported-account"?"61"+"aa".repeat(28):chain.addressHex,utxo:"82825820"+chain.fundingId+"00825839"+chain.addressHex+(mode==="insufficient-funds"?"1a0007a120":"1a05f5e100")};
+     const oracle=state.sourceOracles={document:crypto.randomUUID(),documentReference:document,boundaries:[],finalReads:[],continuations:{},inputs:{},rewardReplies:[]},kit=window.syntheticOracleFactory();let publicController=null;
+     state.oracleBind=controller=>{publicController=controller;};
+     state.oracleSnapshot=()=>({view:publicController?JSON.parse(JSON.stringify(publicController.getView())):null,page:{providerGets:state.providerGets??0,enableCalls:state.enableCalls,walletReads:state.walletReads??0,signCalls:state.signCalls,submitDispatches:state.submitDispatches},at:performance.now(),document:oracle.document});
+     state.oracleAction=kind=>{const b=oracle.active;if(b&&b.actionAt===null){b.actionAt=performance.now();b.actionKind=kind;}};
+     const oracleClick=event=>{const b=oracle.active;if(b&&event.target.closest(b.selector))state.oracleAction("click");};document.addEventListener("click",oracleClick,true);
+     const oracleDetach=new MutationObserver(()=>{const b=oracle.active;if(b?.dispose&&b.detachAt===null&&!document.getElementById("delegate"))b.detachAt=performance.now();});oracleDetach.observe(document,{childList:true,subtree:true});
+     state.oracleCleanups=[()=>{document.removeEventListener("click",oracleClick,true);oracleDetach.disconnect();}];
      if(mode.startsWith("stake-")||mode.startsWith("account-")){state.copies=[];Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async value=>{if(state.copyFails)throw Error("SYNTHETIC_COPY_FAILURE");state.copies.push(value);}}});}
      const nativeGet=Storage.prototype.getItem,nativeSet=Storage.prototype.setItem,nativeRemove=Storage.prototype.removeItem;let submittingReads=0;
      // Page-level dispatches accumulate across navigations and reloads of this tab through native session storage.
@@ -344,14 +508,28 @@ async function main(){
       return value;
      };
      const deny=name=>(...args)=>{state.tripwires.push(name);throw Error("FORBIDDEN_"+name);};
-     const nativeFetch=window.fetch.bind(window);window.fetch=(input,init)=>{const u=new URL(typeof input==="string"?input:input.url,location.href);if(u.origin==="https://cardano-mainnet.blockfrost.io"&&init?.method==="POST"){state.submitDispatches++;try{nativeSet.call(sessionStorage,"synthetic:submitDispatches",String(state.submitDispatches));}catch{}}if(u.origin==="https://cardano-mainnet.blockfrost.io"&&(!init?.method||init.method==="GET")){state.providerGets=(state.providerGets||0)+1;const event={path:u.pathname,at:Date.now()};(state.providerEvents??=[]).push(event);init?.signal?.addEventListener("abort",()=>{state.providerAborts=(state.providerAborts||0)+1;event.abortedAt=Date.now();},{once:true});}if(u.origin===location.origin)return nativeFetch(input,init);if(u.origin!=="https://cardano-mainnet.blockfrost.io")return deny("unexpected-fetch")();if(init?.method==="POST"){state.attemptAt=performance.now();state.attemptClock=Date.now();if(["storage-final-loss","storage-final-replaced"].includes(mode))state.retainedAtAttempt=nativeGet.call(localStorage,"easy1staking:delegation-recovery");}if(init?.credentials!=="omit"||init?.redirect!=="error"||init?.cache!=="no-store")return deny("transport-options")();const sent=nativeFetch(input,init);return mode==="retry-reported-held-body"&&state.submitDispatches>=2?sent.then(r=>new Response(new ReadableStream({pull(){state.heldBodyPulls=(state.heldBodyPulls||0)+1;return new Promise(()=>{});}},{highWaterMark:0}),{status:r.status,statusText:r.statusText,headers:r.headers})):sent;};
+     const nativeFetch=window.fetch.bind(window);window.fetch=(input,init)=>{const u=new URL(typeof input==="string"?input:input.url,location.href);let observedEvent=null;
+      if(u.origin==="https://cardano-mainnet.blockfrost.io"&&init?.method==="POST"){state.submitDispatches++;try{nativeSet.call(sessionStorage,"synthetic:submitDispatches",String(state.submitDispatches));}catch{}}
+      if(u.origin==="https://cardano-mainnet.blockfrost.io"&&(!init?.method||init.method==="GET")){
+       state.providerGets=(state.providerGets||0)+1;const prior=state.providerEvents?.at(-1),pageAt=performance.now();
+       if(u.pathname==="/api/v0/blocks/latest"&&prior?.path!=="/api/v0/epochs/latest")oracle.sourceAt=pageAt;
+       const event=observedEvent={id:state.providerGets,path:u.pathname,at:Date.now(),pageAt,sourceAt:oracle.sourceAt,document:oracle.document};(state.providerEvents??=[]).push(event);
+       init?.signal?.addEventListener("abort",()=>{state.providerAborts=(state.providerAborts||0)+1;event.abortedAt=Date.now();event.abortAt=performance.now();const b=oracle.active;
+        if(b&&b.id===event.id){b.abortAt=event.abortAt;b.sameDocument=b.document===oracle.document;kit.taskSnapshot(b,()=>state.oracleSnapshot());}
+       },{once:true});
+       event.finalRead=kit.finalEvent(oracle,event);
+      }
+      if(u.origin===location.origin)return nativeFetch(input,init);if(u.origin!=="https://cardano-mainnet.blockfrost.io")return deny("unexpected-fetch")();if(init?.method==="POST"){state.attemptAt=performance.now();state.attemptClock=Date.now();if(["storage-final-loss","storage-final-replaced"].includes(mode))state.retainedAtAttempt=nativeGet.call(localStorage,"easy1staking:delegation-recovery");}if(init?.credentials!=="omit"||init?.redirect!=="error"||init?.cache!=="no-store")return deny("transport-options")();const sent=nativeFetch(input,init);
+      if(observedEvent?.finalRead)return sent.then(response=>{const r=observedEvent.finalRead;r.status=response.status;const body=response.body;if(!body){r.error="missing-body";return response;}const original=body.getReader;
+       Object.defineProperty(body,"getReader",{configurable:true,value:function(...args){return kit.readerObserver(Reflect.apply(original,body,args),r,()=>{r.complete=r.done&&r.error===null&&typeof r.expectedBody==="string"&&new TextDecoder().decode(new Uint8Array((r.parts??=[]).flat()))===r.expectedBody;kit.taskSnapshot(r,()=>state.oracleSnapshot());});}});return response;},error=>{observedEvent.finalRead.error=String(error);throw error;});
+      return mode==="retry-reported-held-body"&&state.submitDispatches>=2?sent.then(r=>new Response(new ReadableStream({pull(){state.heldBodyPulls=(state.heldBodyPulls||0)+1;return new Promise(()=>{});}},{highWaterMark:0}),{status:r.status,statusText:r.statusText,headers:r.headers})):sent;};
      window.XMLHttpRequest=function(){return deny("xhr")();};window.WebSocket=function(){return deny("socket")();};window.EventSource=function(){return deny("events")();};navigator.sendBeacon=deny("beacon");window.gtag=deny("analytics");
      navigator.storage.persist=deny("persist-prompt");
      // Responding tripwire controls are exercised without outward I/O.
      try{navigator.sendBeacon("https://invalid.example");}catch{}state.control=state.tripwires.pop();
-     async function read(value,kind){if(kind==="network"&&state.holdNetwork){state.holdNetwork=false;state.networkHeldAt=Date.now();await new Promise(r=>state.releaseNetwork=()=>{state.networkReleasedAt=Date.now();r();});}state.walletReads=(state.walletReads||0)+1;if(state.replyAt!==null&&["post-reply-deadline","post-reply-deadline-hidden","post-reply-timely-hidden"].includes(mode)&&state.postReadIndex++<3)await new Promise(r=>setTimeout(r,delay));return value;}
+     async function read(value,kind){if(kind==="rewards")oracle.rewardReplies.push({value:structuredClone(value),at:performance.now()});if(kind==="network"&&state.holdNetwork){state.holdNetwork=false;state.networkHeldAt=Date.now();await new Promise(r=>state.releaseNetwork=()=>{state.networkReleasedAt=Date.now();r();});}state.walletReads=(state.walletReads||0)+1;if(state.replyAt!==null&&["post-reply-deadline","post-reply-deadline-hidden","post-reply-timely-hidden"].includes(mode)&&state.postReadIndex++<3)await new Promise(r=>setTimeout(r,delay));return value;}
      if(mode==="status-visible-refresh"){const every=window.setInterval.bind(window);window.setInterval=(fn,ms,...rest)=>every(ms===30000&&typeof fn==="function"?(...a)=>{state.intervalTicks=(state.intervalTicks||0)+1;return fn(...a);}:fn,ms,...rest);}
-     const api={getNetworkId:()=>state.failReads?Promise.reject(Error("SYNTHETIC_REFRESH_FAILURE")):read(state.network,"network"),getChangeAddress:()=>read(state.address),getRewardAddresses:()=>read(state.rewards??(mode==="stake-selected-summary"?["e1"+chain.otherHash,"e1"+chain.stakeKeyHash]:[])),getUtxos:()=>read(state.utxos??(mode.startsWith("account-hard-nofunds")?[]:[state.utxo])),async signTx(unsigned,partial){state.signCalls++;state.signAt=performance.now();if(partial!==false)throw Error("PARTIAL_FLAG");if(mode==="sign-declined")throw {code:2,info:"SYNTHETIC_PRIVATE_CANARY"};if(["cancel-approval","account-change","network-change","input-change","registration-change","parameters-change","eligibility-change","same-account-focus"].includes(mode))await new Promise(r=>state.release=r);
+     const api={getNetworkId:()=>state.failReads?Promise.reject(Error("SYNTHETIC_REFRESH_FAILURE")):read(state.network,"network"),getChangeAddress:()=>read(state.address),getRewardAddresses:()=>read(state.rewards??(mode==="stake-selected-summary"?["e1"+chain.otherHash,"e1"+chain.stakeKeyHash]:[]),"rewards"),getUtxos:()=>read(state.utxos??(mode.startsWith("account-hard-nofunds")?[]:[state.utxo])),async signTx(unsigned,partial){state.signCalls++;state.signAt=performance.now();if(partial!==false)throw Error("PARTIAL_FLAG");if(mode==="sign-declined")throw {code:2,info:"SYNTHETIC_PRIVATE_CANARY"};if(["cancel-approval","account-change","network-change","input-change","registration-change","parameters-change","eligibility-change","same-account-focus"].includes(mode))await new Promise(r=>state.release=r);
       if(mode==="long-consent")await new Promise(r=>setTimeout(r,31000));const witness=await window.syntheticSign(unsigned);state.replyAt=performance.now();
       if(["post-reply-deadline-hidden","post-reply-timely-hidden"].includes(mode)){const before=document.visibilityState;Object.defineProperty(document,"visibilityState",{configurable:true,get:()=>"hidden"});state.visibilityTransition={before,after:document.visibilityState,at:performance.now()};document.dispatchEvent(new Event("visibilitychange"));}
       if(mode.startsWith("presubmit-"))state.clockDeltaMs+=baseTime+(600-Number(mode.slice(10)))*1000-Date.now();
@@ -402,7 +580,8 @@ async function main(){
      // Styles can apply with no further mutation: a frame watch probes the first styled state once.
      const watch=()=>{if(framed)return;try{if(styled()){framed=true;sample(true);return;}}catch{}requestAnimationFrame(watch);};requestAnimationFrame(watch);
      new MutationObserver(()=>{state.layoutBatches++;sample(false);}).observe(document,{subtree:true,childList:true,characterData:true,attributes:true});
-    },{baseTime,chain,mode:name,delay:fixture.postReplyReadDelayMs,pendingRecord:fixture.otherTabRecord});
+    };
+    await context.addInitScript({content:"window.syntheticOracleFactory=("+sourceOracleKit.toString()+");("+installPageInputs.toString()+")("+JSON.stringify({baseTime,chain,mode:name,delay:fixture.postReplyReadDelayMs,pendingRecord:fixture.otherTabRecord})+");"});
     await context.route("**/*",async route=>{
      const request=route.request(),u=new URL(request.url());if(u.origin===pageOrigin&&request.method()==="GET"){
       if(pageOrigin===origin)return route.continue();const local=await observedFetch(origin+u.pathname+u.search);return route.fulfill({status:local.status,headers:Object.fromEntries([...local.headers].filter(([k])=>!["content-encoding","content-length","transfer-encoding"].includes(k))),body:Buffer.from(await local.arrayBuffer())});
@@ -452,7 +631,10 @@ async function main(){
      }
      assert.equal(request.method(),"GET");let value;
      if(accountCase&&st.accountHold&&p==="/pools/"+chain.poolHash+"/metadata"){
-      const hold=st.accountHold;st.accountHold=null;hold.heldAt=Date.now();record.accountHolds??=[];record.accountHolds.push(hold);
+      const hold=st.accountHold;st.accountHold=null;hold.heldAt=Date.now();hold.url=request.url();hold.hostClock="Date.now";record.accountHolds??=[];record.accountHolds.push(hold);
+      hold.binding=await page.evaluate(path=>{const s=window.synthetic,event=s.providerEvents?.at(-1);if(event?.path!=="/api/v0"+path)throw Error("INSTRUMENT_HELD_REQUEST_IDENTITY");return{...event,pageNow:performance.now()};},p);
+      hold.sourceEntry=record.accountEntries.events.filter(x=>x.label==="source").at(-1);hold.stageEntry=record.accountEntries.events.filter(x=>x.label==="stage"&&x.token===hold.sourceEntry?.token).at(-1);
+      assert(hold.stageEntry&&hold.sourceEntry,"INSTRUMENT_HELD_OWNING_STAGE");
       await new Promise(resolve=>{const timer=setTimeout(()=>{hold.instrumentTimeout=true;resolve();},20000);hold.release=()=>{clearTimeout(timer);hold.releasedAt=Date.now();resolve();};});
       const rawRoute=route;route={fulfill:options=>rawRoute.fulfill(options).catch(error=>{hold.late=failureText(error);}),abort:reason=>rawRoute.abort(reason).catch(error=>{hold.late=failureText(error);})};
      }
@@ -532,6 +714,9 @@ async function main(){
      }else value=s.routes.has(p)?s.routes.get(p):p.startsWith("/txs/")?s.txs[p.slice(5)]:undefined;
      if(accountCase&&st.accountFailure==="STALE"&&p==="/blocks/latest")value={...value,slot:value.slot-31,time:value.time-31,height:value.height-31,hash:id(value.slot-31)};
      assert.notEqual(value,undefined,"EXPLICIT_SOURCE_FIXTURE "+p);if(Array.isArray(value)&&u.searchParams.has("page")){const n=Number(u.searchParams.get("page"));value=value.slice((n-1)*100,n*100);}
+     if(accountCase&&st.finalReadArmed&&p==="/blocks/latest"){
+      st.finalReadIdentity=await page.evaluate(body=>{const event=window.synthetic.providerEvents.at(-1),r=event?.finalRead;if(event?.path!=="/api/v0/blocks/latest"||!r?.armed)throw Error("INSTRUMENT_FINAL_READ_RUNTIME_ARM_MISSING");r.expectedBody=body;return{id:event.id,path:event.path,sourceAt:event.sourceAt,document:event.document};},JSON.stringify(value));record.finalReadIdentity=st.finalReadIdentity;st.finalReadArmed=false;
+     }
      return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(value),headers:{"access-control-allow-origin":"*"}});
     });
     page=await context.newPage();page.on("pageerror",e=>record.errors.push(String(e)));
@@ -601,20 +786,54 @@ async function main(){
     }
     if(accountCase){
      accountObserver=await observeAccountEntries(page,record);
+     await bindPublicController(page);
      const counts=()=>({...accountObserver.counts}),action=()=>page.getByRole("button",{name:"Delegate to EASY1",exact:true}),confirm=()=>page.getByRole("button",{name:"Confirm in wallet",exact:true});
      const settle=async()=>{await page.waitForFunction(()=>!["connecting","assessing","reconciling","building"].includes(window.synthetic.renderedPhase()),{},{timeout:40000});await page.waitForTimeout(100);};
      const zero=async(label,prepare=0,build=0)=>{assert.equal(counts().prepare,prepare,label+"_PREPARE");assert.equal(counts().build,build,label+"_BUILD");assert.equal(await page.evaluate(()=>window.synthetic.signCalls),0,label+"_SIGN");assert.equal(record.posts.length,0,label+"_POST");};
-     const switchWallet=async(which,refresh=true)=>{const b=which==="B"?alternate:{addressHex:chain.addressHex,funding:chain.fundingId};await page.evaluate(({b,refresh})=>{window.synthetic.address=b.addressHex;window.synthetic.utxo="82825820"+b.funding+"00825839"+b.addressHex+"1a05f5e100";if(refresh)dispatchEvent(new Event("focus"));},{b,refresh});};
-     const refresh=async()=>{const n=await page.evaluate(()=>window.synthetic.enableCalls);await page.evaluate(()=>dispatchEvent(new Event("focus")));await page.waitForFunction(n=>window.synthetic.enableCalls>n,n);await page.waitForFunction(()=>window.synthetic.releaseEnable===undefined||window.synthetic.enableReleasedAt>=window.synthetic.enableHeldAt);await page.waitForTimeout(200);};
+     const switchWallet=async(which,refresh=true)=>{const b=which==="B"?alternate:{addressHex:chain.addressHex,funding:chain.fundingId};await page.evaluate(({b,refresh})=>{window.synthetic.address=b.addressHex;window.synthetic.utxo="82825820"+b.funding+"00825839"+b.addressHex+"1a05f5e100";if(refresh){window.synthetic.oracleAction("focus");dispatchEvent(new Event("focus"));}},{b,refresh});};
+     const refresh=async()=>{const input=name.startsWith("account-hard-")?"same-hard-"+Object.keys(record.inputProgress??{}).length:null;if(input)await armPublicInput(page,input,(await currentView()).account);const n=await page.evaluate(()=>window.synthetic.enableCalls);await page.evaluate(()=>{window.synthetic.oracleAction("focus");dispatchEvent(new Event("focus"));});await page.waitForFunction(n=>window.synthetic.enableCalls>n,n);await page.waitForFunction(()=>window.synthetic.releaseEnable===undefined||window.synthetic.enableReleasedAt>=window.synthetic.enableHeldAt);if(input)(record.inputProgress??={})[input]=await publicInput(page,input);else await page.waitForTimeout(200);};
      const held=async()=>{for(const start=Date.now();Date.now()-start<10000;){const h=record.accountHolds?.at(-1);if(h&&!h.releasedAt)return h;await page.waitForTimeout(25);}throw Error("ACCOUNT_HOLD_INSTRUMENT_MISSING");};
      const holdEnable=async()=>{await page.evaluate(()=>{window.synthetic.holdEnable=true;window.synthetic.releaseEnable=undefined;});};
      const releaseEnable=async()=>{await page.waitForFunction(()=>typeof window.synthetic.releaseEnable==="function");await page.evaluate(()=>window.synthetic.releaseEnable());};
-     const newSameKey=async(funded=false)=>{if(funded)await page.evaluate(()=>{window.synthetic.utxos=[window.synthetic.utxo];});await page.evaluate(stake=>{window.synthetic.rewards=["e1"+window.synthetic.address.slice(58)];dispatchEvent(new Event("focus"));},chain.stakeKeyHash);await page.waitForTimeout(300);};
-     const pending=async()=>{unseen.add("/txs/"+fixture.otherTabRecord.txId);await page.evaluate(r=>{localStorage.setItem("easy1staking:delegation-recovery",JSON.stringify(r));dispatchEvent(new StorageEvent("storage",{key:"easy1staking:delegation-recovery"}));},fixture.otherTabRecord);};
+     const newSameKey=async(funded=false)=>{const input=["account-excluded-parameters","account-guarded-origin"].includes(name)||name.startsWith("account-hard-")?"changed-"+Object.keys(record.inputProgress??{}).length:null;if(input){const account=(await currentView()).account;await armPublicInput(page,input,account,["e1"+account]);}if(funded)await page.evaluate(()=>{window.synthetic.utxos=[window.synthetic.utxo];});await page.evaluate(()=>{window.synthetic.rewards=["e1"+window.synthetic.address.slice(58)];window.synthetic.oracleAction("focus");dispatchEvent(new Event("focus"));});if(input)(record.inputProgress??={})[input]=await publicInput(page,input);else await page.waitForTimeout(300);};
+     const pending=async()=>{unseen.add("/txs/"+fixture.otherTabRecord.txId);await page.evaluate(r=>{localStorage.setItem("easy1staking:delegation-recovery",JSON.stringify(r));window.synthetic.oracleAction("storage");dispatchEvent(new StorageEvent("storage",{key:"easy1staking:delegation-recovery"}));},fixture.otherTabRecord);};
+     const heldBoundary=async(h,kind,dispatch)=>{
+      const asynchronous=["revision","return-A","dispose"].includes(kind),before=counts();
+      assert(!h.releasedAt&&h.binding?.id&&h.stageEntry,"INSTRUMENT_HELD_BOUNDARY_BINDING");
+      await page.evaluate(({binding,asynchronous,kind})=>{const s=window.synthetic,o=s.sourceOracles,event=s.providerEvents.find(x=>x.id===binding.id);if(!event||event.path!==binding.path||event.document!==o.document||event.abortAt!==undefined)throw Error("INSTRUMENT_HELD_REQUEST_NOT_LIVE");
+       const b={id:event.id,document:o.document,requestAt:event.pageAt,sourceAt:event.sourceAt,actionAt:null,abortAt:null,released:false,task:false,view:null,sameDocument:true,asynchronous,dispose:kind==="dispose",detachAt:null,selector:kind==="dispose"?'a[aria-label="easy1staking home"]':'#delegate button'};o.boundaries.push(b);o.active=b;
+      },{binding:h.binding,asynchronous,kind});
+      await dispatch();
+      const read=()=>page.evaluate(()=>{const o=window.synthetic.sourceOracles,b=o.active;return{...b,pageNow:performance.now(),sameDocument:b.document===o.document&&o.documentReference===document};});
+      let observed=await read();assert(Number.isFinite(observed.actionAt),"INSTRUMENT_ACTION_DISPATCH_MISSING");
+      const windowMs=oracleKit.missWindow(observed.pageNow-observed.requestAt,asynchronous);assert(windowMs>0,"INSTRUMENT_MISS_READ_LIFETIME");const started=performance.now();
+      while(!observed.task&&performance.now()-started<windowMs){await new Promise(resolve=>setTimeout(resolve,20));observed=await read();}
+      const stageAge=Date.now()-h.stageEntry.at,group=h.sourceEntry.kind==="automatic"?record.accountEntries.events.filter(x=>x.label==="group"&&x.at<=h.stageEntry.at).at(-1):null;
+      const ack={id:h.binding.id,document:h.binding.document,age:stageAge,hostClock:"Date.now",acknowledgedAt:Date.now(),pageRequestAgeAtMiss:observed.pageNow-observed.requestAt,groupAge:group?Date.now()-group.at:null,pageDeadline:h.stageEntry.deadline};
+      assert(!h.releasedAt&&stageAge>=0&&stageAge<30000&&(!group||ack.groupAge>=0&&ack.groupAge<30000)&&(!h.sourceEntry.kind||h.sourceEntry.kind!=="automatic"||group),"INSTRUMENT_STAGE_GROUP_DEADLINE_EXCLUDED");
+      if(observed.abortAt!==null){assert(oracleKit.cancellation(observed,ack),"INSTRUMENT_EXACT_PRE_RELEASE_CANCELLATION");h.boundary={kind:"cancelled",page:observed,host:ack,hostEntriesAfterCallback:counts()};}
+      else{assert(observed.sameDocument&&ack.pageRequestAgeAtMiss>=0&&ack.pageRequestAgeAtMiss<9000,"INSTRUMENT_MISS_REQUEST_EXPIRED");calibrationBound("A");h.boundary={kind:"miss",page:observed,host:ack,hostEntriesBeforeRelease:counts()};}
+      // The host has received and recorded the exact abort (or a live missed-abort result)
+      // before this second page age reading and the single release of this route.
+      const releaseReading=await read();h.boundary.preRelease={pageRequestAge:releaseReading.pageNow-releaseReading.requestAt,pageSourceAge:releaseReading.pageNow-releaseReading.sourceAt,sameDocument:releaseReading.sameDocument,hostAt:Date.now()};
+      assert(releaseReading.sameDocument&&h.boundary.preRelease.pageRequestAge>=0&&h.boundary.preRelease.pageRequestAge<9000&&h.boundary.preRelease.pageSourceAge>=0&&h.boundary.preRelease.pageSourceAge<8000,"INSTRUMENT_READ_LIVE_THROUGH_RELEASE");
+      await page.evaluate(()=>{window.synthetic.sourceOracles.active.released=true;});h.release();
+      if(h.boundary.kind==="miss"){
+       const endpoint=await observeUntil(()=>publicSnapshot(page),s=>s.view&&(["ready","review"].includes(s.view.phase)||s.view.stakeBalance==="2340000"||counts().prepareCall>before.prepareCall||counts().completion>before.completion),calibrationBound("A"),"MISSED_ABORT_FORBIDDEN_CONTINUATION");
+       assert(!/TIMEOUT/.test(endpoint.value.view.failureReason??""),"INSTRUMENT_READ_TIMEOUT_NOT_PUBLICATION");h.boundary.forbidden={snapshot:endpoint.value,hostEntries:counts()};return endpoint.value;
+      }
+      return observed.view;
+     };
+     if(name==="account-instrument"){
+      const before=await publicSnapshot(page),entries=counts();assert.equal(before.view.phase,"disconnected","INSTRUMENT_PREPARE_CALIBRATION_DISCONNECTED");
+      record.prepareCallCalibration=await page.evaluate(async()=>{const s=window.synthetic;await s.publicController.prepare();await new Promise(resolve=>queueMicrotask(resolve));return s.oracleSnapshot();});
+      const after=record.prepareCallCalibration;assert.equal(counts().prepareCall-entries.prepareCall,1,"INSTRUMENT_TRUE_PREPARE_CALL_RESPONDS_BEFORE_ADMISSION");for(const key of ["prepare","source","build","walletRead"])assert.equal(counts()[key]-entries[key],0,"INSTRUMENT_DISCONNECTED_ZERO_"+key);
+      for(const key of ["phase","message","account"])assert.equal(after.view[key],before.view[key],"INSTRUMENT_DISCONNECTED_PUBLIC_"+key);assert.deepEqual(after.page,before.page,"INSTRUMENT_DISCONNECTED_ZERO_EFFECTS");assert.equal(record.posts.length,0,"INSTRUMENT_DISCONNECTED_ZERO_POST");
+     }
      await pickWallet(page);await settle();const initial=await currentView();record.accountInitial={view:initial,counts:counts()};
      assert.equal(initial.stakeAddress,account,"ACCOUNT_INITIAL_BOUND_IDENTITY");
      if(name==="account-instrument"){
-      await action().click();await confirm().waitFor();assert.equal(counts().prepare,1,"PREPARE_ENTRY_RESPONDS");assert.equal(counts().build,1,"BUILD_ENTRY_RESPONDS");assert.equal(counts().source,2,"SOURCE_ENTRY_RESPONDS");assert.equal(counts().stage,1,"SOURCE_STAGE_ENTRY_RESPONDS");assert.equal(counts().walletRead,2,"WALLET_RECHECK_ENTRY_RESPONDS");assert.equal(counts().completion,1,"COMPLETION_ENTRY_RESPONDS");await zero("INSTRUMENT_REVIEW",1,1);
+      await action().click();await confirm().waitFor();assert.equal(counts().prepareCall,2,"TRUE_PREPARE_CALL_OFFSET_VISIBLE");assert.equal(counts().prepare,1,"PREPARE_ENTRY_RESPONDS");assert.equal(counts().build,1,"BUILD_ENTRY_RESPONDS");assert.equal(counts().source,2,"SOURCE_ENTRY_RESPONDS");assert.equal(counts().stage,1,"SOURCE_STAGE_ENTRY_RESPONDS");assert.equal(counts().walletRead,2,"WALLET_RECHECK_ENTRY_RESPONDS");assert.equal(counts().completion,1,"COMPLETION_ENTRY_RESPONDS");await zero("INSTRUMENT_REVIEW",1,1);
      }else if(name.startsWith("account-family-")){
       const code=name.slice("account-family-".length);assert.equal(initial.phase,"unavailable","ELIGIBLE_PASSIVE_REFUSAL_QUIET");assert.equal(initial.failureReason,"source:"+code,"ELIGIBLE_PASSIVE_REFUSAL_CODE");assert(initial.canReassess,"ELIGIBLE_PASSIVE_REFUSAL_ACTION");await action().click();await settle();const v=await currentView();assert.equal(v.phase,"refused","DELIBERATE_REPEAT_SPECIFIC");assert.equal(v.failureReason,"source:"+code,"DELIBERATE_REPEAT_CODE");assert(!v.canReassess,"DELIBERATE_REPEAT_NO_QUIET_AUTHORITY");await zero("REFUSAL_FAMILY");assert.equal(counts().source,2,"PROVIDER_REFUSAL_NOT_RESTARTED");if(code==="TIMEOUT")await page.waitForTimeout(1200);
      }else if(name==="account-wallet-failure-origin"){
@@ -623,7 +842,7 @@ async function main(){
      }else if(name==="account-excluded-parameters"){
       assert.equal(initial.failureReason,"source:PARAMETERS","EXCLUDED_HARD_SOURCE_SPECIFIC");const get=record.http.length;
       await newSameKey();assert.equal((await currentView()).canReassess,false,"EXCLUDED_NEW_REVISION_STAYS_HARD");
-      await page.evaluate(({a,b})=>{window.synthetic.rewards=["e1"+a,"e1"+b];dispatchEvent(new Event("focus"));},{a:chain.stakeKeyHash,b:chain.otherHash});await page.waitForTimeout(300);
+      await armPublicInput(page,"excluded-second",chain.stakeKeyHash,["e1"+chain.stakeKeyHash,"e1"+chain.otherHash]);await page.evaluate(({a,b})=>{window.synthetic.rewards=["e1"+a,"e1"+b];dispatchEvent(new Event("focus"));},{a:chain.stakeKeyHash,b:chain.otherHash});(record.inputProgress??={})["excluded-second"]=await publicInput(page,"excluded-second");
       assert.equal((await currentView()).canReassess,false,"EXCLUDED_SECOND_REVISION_STAYS_HARD");assert.equal(record.http.length,get,"EXCLUDED_REVISION_ZERO_GET");await zero("EXCLUDED_HARD_POLICY");
      }else if(name==="account-copy-current"){
       await page.getByRole("button",{name:"Copy stake address",exact:true}).click();
@@ -642,8 +861,24 @@ async function main(){
       await action().click();await page.waitForTimeout(300);assert.deepEqual(await page.evaluate(()=>({enable:window.synthetic.enableCalls,reads:window.synthetic.walletReads})),before,"PRE_READ_PENDING_ZERO_WALLET_RECHECK");assert.equal(counts().walletRead,readEntries,"PRE_READ_PENDING_ZERO_RECHECK_ENTRY");assert.equal((await currentView()).recovery.status,"pending","PRE_READ_PENDING_RECOVERY_PRIMARY");assert.equal(counts().source,1,"PRE_READ_PENDING_ZERO_NEW_SOURCE");await zero("PRE_READ_PENDING");
      }else if(name==="account-quiet-recover"||name==="account-prepare-fresh"||name==="account-post-show-cancel"){
       assert(initial.canReassess,"QUIET_RECOVERY_START_ACTION");st.accountFailure=null;
-      if(name!=="account-quiet-recover")await page.evaluate(({alternate,mode})=>{let fiber=Object.entries(document.getElementById("delegate")).find(([k])=>k.startsWith("__reactFiber$"))[1];for(;fiber;fiber=fiber.return)for(let h=fiber.memoizedState;h;h=h.next){const c=h.memoizedState?.current;if(c?.getView&&c?.approve){let done=false;c.subscribe(()=>{if(!done&&c.getView().phase==="ready"){done=true;if(mode==="account-post-show-cancel")c.cancel();else{window.synthetic.address=alternate.addressHex;window.synthetic.utxo="82825820"+alternate.funding+"00825839"+alternate.addressHex+"1a05f5e100";}}});return;}}throw Error("CONTROLLER_REF_NOT_FOUND");},{alternate,mode:name});
-      await action().click();await settle();const v=await currentView();if(name==="account-quiet-recover"){assert.equal(v.phase,"review","DELIBERATE_SAME_CREDENTIAL_REVIEW");assert.equal(counts().source,3,"DELIBERATE_PLUS_LOCKED_FRESH_SOURCE");assert.equal(counts().walletRead,3,"DELIBERATE_AND_LOCKED_RECHECK_ENTRIES_RESPOND");await zero("QUIET_RECOVERY",1,1);}else{assert.notEqual(v.phase,"review","DELIBERATE_CHAIN_NO_STALE_REVIEW");assert.equal(await confirm().count(),0,"DELIBERATE_CHAIN_NO_REVIEW_DOM");await zero("DELIBERATE_CHAIN_GUARD",name==="account-prepare-fresh"?1:0,0);}
+      if(name!=="account-quiet-recover")await armReadyContinuation(page,name,null,name==="account-post-show-cancel"?"cancel":alternate);
+      const started=performance.now();await action().click();let snapshot;
+      if(name==="account-post-show-cancel"){
+       record.readyContinuation=await readyContinuation(page,name);snapshot=record.readyContinuation.continuation;record.continuationHostEntries=counts();
+       assert.equal(counts().prepareCall,0,"POST_SHOW_CONTINUATION_NO_PREPARE_CALL");
+      }else if(name==="account-prepare-fresh"){
+       record.readyContinuation=await readyContinuation(page,name);
+       const outcome=await observeUntil(()=>publicSnapshot(page),s=>oracleKit.completed(s.view,counts()),calibrationBound("Q"),"PREPARE_COMPLETION");snapshot=outcome.value;
+      }else snapshot=(await observeUntil(()=>publicSnapshot(page),s=>s.view?.phase==="review",45000,"QUIET_CALIBRATION_REVIEW")).value;
+      const ended=performance.now(),v=snapshot.view;record.ownedPrepareOutcome={snapshot,entries:counts(),reviewDom:await confirm().count(),boundMs:name==="account-prepare-fresh"?calibrationBound("Q"):null};
+      if(name==="account-quiet-recover"){
+       record.calibration={kind:"Q",clock:"host.performance.now",start:started,end:ended,durationMs:ended-started,snapshot,account:chain.stakeKeyHash,entries:counts()};oracleKit.bound(record.calibration.durationMs);
+       assert.equal(v.phase,"review","DELIBERATE_SAME_CREDENTIAL_REVIEW");assert.equal(counts().source,3,"DELIBERATE_PLUS_LOCKED_FRESH_SOURCE");assert.equal(counts().walletRead,3,"DELIBERATE_AND_LOCKED_RECHECK_ENTRIES_RESPOND");await zero("QUIET_RECOVERY",1,1);
+      }else{
+       assert.equal(record.readyContinuation.fired,1,"INSTRUMENT_PUBLIC_READY_SWITCH_ONCE");assert.equal(v.phase,"refused","DELIBERATE_CHAIN_NO_STALE_REVIEW");assert.equal(v.failureReason,name==="account-prepare-fresh"?"stop:changed":"stop:cancel-idle","DELIBERATE_CHAIN_EXACT_REFUSAL");
+       if(name==="account-prepare-fresh"){assert.equal(v.account,alternate.credential,"PREPARE_COMPLETED_CURRENT_B");assert.equal(counts().prepareCall,1,"PREPARE_TRUE_CALL_ONCE");assert.equal(counts().source,2,"PREPARE_FRESH_SOURCE_EXACT");assert.equal(counts().walletRead,3,"PREPARE_FRESH_RECHECK_EXACT");}
+       assert.equal(v.review,null,"DELIBERATE_CHAIN_NO_REVIEW_OBJECT");assert.equal(await confirm().count(),0,"DELIBERATE_CHAIN_NO_REVIEW_DOM");await zero("DELIBERATE_CHAIN_GUARD",name==="account-prepare-fresh"?1:0,0);
+      }
      }else if(name==="account-refresh-grace"||name==="account-grace-expiry"){
       const get=record.http.length;await page.evaluate(()=>{window.synthetic.savedDelegate=[...document.querySelectorAll("#delegate button")].find(x=>x.textContent==="Delegate to EASY1");window.synthetic.savedCopy=[...document.querySelectorAll("#delegate button")].find(x=>x.textContent==="Copy stake address");});
       for(let cycle=0;cycle<(name==="account-refresh-grace"?2:1);cycle++){
@@ -659,13 +894,14 @@ async function main(){
       s.routes.get("/addresses/"+address+"/utxos")[0].output_index=1;s.routes.get(`/txs/${chain.fundingId}/utxos`).outputs[0].output_index=1;
       await page.evaluate(()=>window.synthetic.utxo=window.synthetic.utxo.replace("00825839","01825839"));await releaseEnable();await settle();assert.equal((await currentView()).phase,"review","OWNED_SAME_CREDENTIAL_UTXO_REVISION_REVIEW");await zero("OWNED_UTXO",1,1);assert.equal(counts().group,0,"OWNED_UTXO_NO_AUTOMATIC_GROUP");
      }else if(name.startsWith("account-click-")||name.startsWith("account-summary-")){
+      if(name==="account-click-eligible")await armReadyContinuation(page,name,alternate.credential,null);
       st.accountFailure=null;await holdEnable();await action().click();await page.waitForFunction(()=>typeof window.synthetic.releaseEnable==="function");await switchWallet("B",false);
       if(name.endsWith("easy1")){const row=s.routes.get("/accounts/"+alternate.account);row.pool_id=chain.poolId;s.txs[alternate.registration].delegation_count=1;s.routes.set(`/txs/${alternate.registration}/delegations`,[{cert_index:0,address:alternate.account,pool_id:chain.poolId,active_epoch:666}]);s.routes.set("/accounts/"+alternate.account+"/delegations",[{...s.history(chain.registrationId),tx_hash:alternate.registration,pool_id:chain.poolId,amount:"0",active_epoch:666}]);}
       if(name.endsWith("quiet"))st.accountFailure="TRANSPORT";
       if(name.endsWith("hard"))s.routes.set("/pools/retiring",[{pool_id:chain.poolId,epoch:666}]);
       const interrupt=name.startsWith("account-summary-");if(interrupt)st.accountHold={};await releaseEnable();
-      if(interrupt){const h=await held();if(name.endsWith("cancel"))await page.getByRole("button",{name:"Cancel here",exact:true}).click();else if(name.endsWith("disconnect"))await page.getByRole("button",{name:"Disconnect wallet",exact:true}).click();else if(name.endsWith("pending"))await pending();else await newSameKey();h.release();await page.waitForTimeout(300);assert.notEqual((await currentView()).stakeBalance,"2340000","CANCELLED_SUMMARY_NO_LATE_PERSONAL_RESULT");assert.notEqual((await currentView()).phase,"ready","CANCELLED_SUMMARY_NO_LATE_READY");await zero("SUMMARY_INTERRUPTED");}
-      else{await settle();const v=await currentView();assert.equal(v.stakeAddress,alternate.account,"CLICK_CHANGED_B_CURRENT_IDENTITY");assert.equal(v.stakeBalance,name.endsWith("quiet")||name.endsWith("hard")?null:"2340000","CLICK_CHANGED_B_CURRENT_BALANCE");await zero("CLICK_CHANGED_FIRST_CLICK");assert.equal(await confirm().count(),0,"CLICK_CHANGED_NO_REVIEW_BEFORE_SECOND");
+      if(interrupt){const h=await held(),kind=name.split("-").at(-1),snapshot=await heldBoundary(h,kind,async()=>{if(kind==="cancel")await page.getByRole("button",{name:"Cancel here",exact:true}).click();else if(kind==="disconnect")await page.getByRole("button",{name:"Disconnect wallet",exact:true}).click();else if(kind==="pending")await pending();else await newSameKey();});record.heldOutcome=snapshot;assert.notEqual(snapshot.view.stakeBalance,"2340000","CANCELLED_SUMMARY_NO_LATE_PERSONAL_RESULT");assert.notEqual(snapshot.view.phase,"ready","CANCELLED_SUMMARY_NO_LATE_READY");await zero("SUMMARY_INTERRUPTED");}
+      else{let v;if(name==="account-click-eligible"){record.readyContinuation=await readyContinuation(page,name);v=record.readyContinuation.continuation.view;record.continuationHostEntries=counts();assert.equal(counts().prepareCall,0,"CLICK_CHANGED_FIRST_CLICK_PREPARE_CALL");}else{await settle();v=await currentView();}assert.equal(v.stakeAddress,alternate.account,"CLICK_CHANGED_B_CURRENT_IDENTITY");assert.equal(v.stakeBalance,name.endsWith("quiet")||name.endsWith("hard")?null:"2340000","CLICK_CHANGED_B_CURRENT_BALANCE");await zero("CLICK_CHANGED_FIRST_CLICK");assert.equal(await confirm().count(),0,"CLICK_CHANGED_NO_REVIEW_BEFORE_SECOND");
        const before=counts();await refresh();assert.equal(counts().group,before.group,"SUMMARY_COMPLETION_SUPPRESSES_AUTOMATIC_GROUP");assert.equal(counts().source,before.source,"SUMMARY_COMPLETION_REFRESH_ZERO_SOURCE");assert.equal((await currentView()).stakingStatus,v.stakingStatus,"SUMMARY_REFRESH_STATUS_PRESERVED");
        if(name.endsWith("eligible")){await action().click();await settle();assert.equal((await currentView()).phase,"review","CLICK_CHANGED_SECOND_CLICK_REVIEW");await zero("CLICK_CHANGED_SECOND_CLICK",1,1);}else if(name.endsWith("easy1")){assert.equal(v.stakingStatus,"EASY1","CLICK_CHANGED_EASY1_THANKS");assert.equal(await action().count(),0,"CLICK_CHANGED_EASY1_NO_DELEGATE");}else if(name.endsWith("quiet")){assert(v.canReassess,"CLICK_CHANGED_QUIET_ORIGIN");}else{assert.equal(v.failureReason,"source:INELIGIBLE","CLICK_CHANGED_HARD_SPECIFIC");assert.equal(v.canReassess,false,"CLICK_CHANGED_HARD_NO_ACTION");}}
      }else if(name.startsWith("account-deliberate-")||name.startsWith("account-connect-replace")||name.startsWith("account-automatic-")&&name!=="account-automatic-cadence"){
@@ -673,24 +909,33 @@ async function main(){
       st.accountFailure=null;st.accountHold={};
       if(initialConnect){await page.getByRole("button",{name:"Disconnect wallet",exact:true}).click();await pickWallet(page);}
       else if(automatic)await switchWallet("B");else await action().click();
-      const h=await held();const before=counts();
-      if(replacement){await refresh();h.release();if(exhaust){st.accountHold={};const next=await held();if(name.endsWith("waiting")){await holdEnable();await page.evaluate(()=>dispatchEvent(new Event("focus")));await page.waitForFunction(()=>typeof window.synthetic.releaseEnable==="function");}else await refresh();next.release();}}
+      const h=await held();const before=counts();let boundarySnapshot=null,finalReadRecord=null;
+      if(replacement){await refresh();h.release();if(exhaust){st.accountHold={};const next=await held();
+       if(automatic){st.finalReadArmed=true;record.finalReadArm=await page.evaluate(binding=>window.syntheticOracleFactory().armFinal(window.synthetic.sourceOracles,binding),next.binding);}
+       if(name.endsWith("waiting")){await holdEnable();await page.evaluate(()=>dispatchEvent(new Event("focus")));await page.waitForFunction(()=>typeof window.synthetic.releaseEnable==="function");}else await refresh();next.release();
+       if(automatic){finalReadRecord=(await observeUntil(()=>page.evaluate(()=>window.synthetic.sourceOracles.finalReads.at(-1)??null),r=>r?.task,15000,"FINAL_READ_RUNTIME_CONTINUATION")).value;record.finalRead=finalReadRecord;
+        assert(finalReadRecord.armed&&st.finalReadIdentity&&st.finalReadIdentity.sourceAt===next.binding.sourceAt&&finalReadRecord.id>next.binding.id&&finalReadRecord.sourceAt===next.binding.sourceAt&&oracleKit.finalRead(finalReadRecord,st.finalReadIdentity.id),"INSTRUMENT_FINAL_READ_DONE_RELEASE_TASK_REQUEST");boundarySnapshot=finalReadRecord.view;}
+      }}
       else if(deadline){await page.evaluate(()=>window.synthetic.clockDeltaMs+=35001);h.release();}
-      else{if(name.endsWith("cancel"))await page.getByRole("button",{name:"Cancel here",exact:true}).click();else if(name.endsWith("disconnect"))await page.getByRole("button",{name:"Disconnect wallet",exact:true}).click();else if(name.endsWith("pending")||name.endsWith("status")){await pending();if(name.endsWith("status"))await page.getByRole("button",{name:"Check status",exact:true}).click();}else if(name.endsWith("return-A"))await switchWallet("A");else if(name.endsWith("dispose")){await page.locator('a[aria-label="easy1staking home"]').first().click();await page.locator("#delegate").waitFor({state:"detached"});}else await newSameKey();h.release();}
-      await page.waitForTimeout(1000);
-      if(!exhaust)await settle();const v=name.endsWith("dispose")?{phase:"disposed"}:await currentView();record.accountEnding={view:v,before,after:counts()};
+      else{const kind=name.endsWith("return-A")?"return-A":name.endsWith("status")?"pending":name.split("-").at(-1);boundarySnapshot=await heldBoundary(h,kind,async()=>{
+       if(kind==="cancel")await page.getByRole("button",{name:"Cancel here",exact:true}).click();else if(kind==="disconnect")await page.getByRole("button",{name:"Disconnect wallet",exact:true}).click();else if(kind==="pending")await pending();else if(kind==="return-A")await switchWallet("A");else if(kind==="dispose"){await page.locator('a[aria-label="easy1staking home"]').first().click();await page.locator("#delegate").waitFor({state:"detached"});}else await newSameKey();
+      });if(name.endsWith("status"))await page.getByRole("button",{name:"Check status",exact:true}).click();}
+      if(!boundarySnapshot){await page.waitForTimeout(1000);if(!exhaust)await settle();}const v=boundarySnapshot?.view??(name.endsWith("dispose")?{phase:"disposed"}:await currentView());record.accountEnding={view:v,before,after:counts(),boundarySnapshot};
       if(replacement&&!exhaust){if(initialConnect||automatic)assert.equal(v.phase,"ready","OWNED_REPLACEMENT_RESTART_CURRENT_RESULT");else assert.equal(v.phase,"review","DELIBERATE_REPLACEMENT_RESTART_REVIEW");assert.equal(counts().source-before.source,automatic||initialConnect?1:2,"ONE_REPLACEMENT_SOURCE_RESTART");await zero("REPLACEMENT_RESTART",initialConnect||automatic?0:1,initialConnect||automatic?0:1);}
       else if(exhaust||deadline){if(name.endsWith("waiting")){assert.equal(v.phase,"waiting","REPLACEMENT_WITHOUT_OBSERVATION_BOUNDED_WAITING");assert.equal(v.canReassess,false,"WAITING_NO_UNOBSERVED_AUTHORITY");assert(await page.getByRole("button",{name:"Change wallet",exact:true}).isVisible(),"WAITING_CHANGE_WALLET_AVAILABLE");await releaseEnable();await settle();assert((await currentView()).canReassess,"RETURNED_OBSERVATION_RESTORES_ACTION");}else assert.equal(v.phase,"unavailable","BOUNDED_REPLACEMENT_ACTIONABLE_FALLBACK");assert.equal(v.failureReason,null,"REPLACEMENT_POLICY_NOT_PROVIDER_REFUSAL");if(!name.endsWith("waiting"))assert(v.canReassess,"REPLACEMENT_FALLBACK_WORKING_ACTION");await zero("REPLACEMENT_FALLBACK");}
       else{assert.notEqual(v.phase,"review","HELD_DELIBERATE_NO_LATE_REVIEW");assert.notEqual(v.phase,"ready","HELD_DELIBERATE_NO_LATE_READY");if(name.endsWith("return-A")){assert.equal(v.stakeAddress,account,"RAPID_A_B_A_CURRENT_ADDRESS");assert.equal(v.stakingStatus,null,"RAPID_A_B_A_NO_PRIOR_LOYALTY");assert(v.canReassess,"RAPID_A_B_A_ACTIONABLE_POLICY");}await zero("HELD_DELIBERATE_CANCELLED");}
       assert((record.accountHolds||[]).every(x=>x.heldAt&&x.releasedAt&&!x.instrumentTimeout),"HELD_SOURCE_REAL_RELEASE_LANDMARKS");
      }else if(name==="account-automatic-cadence"){
-      const before=counts();await switchWallet("B");await settle();assert.equal((await currentView()).stakeAddress,alternate.account,"AUTOMATIC_CHANGED_CREDENTIAL_CURRENT");assert.equal(counts().group-before.group,1,"ONE_AUTOMATIC_GROUP");assert.equal(counts().source-before.source,1,"ONE_AUTOMATIC_SOURCE_COMPLETION");assert.equal(counts().completion-before.completion,1,"ONE_ACCEPTED_AUTOMATIC_COMPLETION");
+      const before=counts(),started=performance.now();await switchWallet("B");const accepted=(await observeUntil(()=>publicSnapshot(page),s=>s.view?.phase==="ready"&&s.view.account===alternate.credential&&counts().completion-before.completion===1,45000,"AUTOMATIC_CALIBRATION_ACCEPTED_READY")).value,ended=performance.now();
+      record.calibration={kind:"A",clock:"host.performance.now",start:started,end:ended,durationMs:ended-started,snapshot:accepted,account:alternate.credential,beforeEntries:before,entries:counts(),completionEntry:record.accountEntries.events.filter(x=>x.label==="completion").at(-1)};oracleKit.bound(record.calibration.durationMs);
+      assert.equal(accepted.view.stakeAddress,alternate.account,"AUTOMATIC_CHANGED_CREDENTIAL_CURRENT");assert.equal(counts().group-before.group,1,"ONE_AUTOMATIC_GROUP");assert.equal(counts().source-before.source,1,"ONE_AUTOMATIC_SOURCE_COMPLETION");assert.equal(counts().completion-before.completion,1,"ONE_ACCEPTED_AUTOMATIC_COMPLETION");
       const get=record.http.length;await switchWallet("A");await settle();assert.equal((await currentView()).stakingStatus,null,"RAPID_A_B_A_NO_LOYALTY_REVIVAL");assert((await currentView()).canReassess,"AUTOMATIC_COOLDOWN_ACTIONABLE");assert.equal(record.http.length,get,"AUTOMATIC_CADENCE_NO_GET_BEFORE_60000");await page.evaluate(()=>window.synthetic.clockDeltaMs+=60001);await switchWallet("B");await settle();assert.equal(counts().group-before.group,2,"AUTOMATIC_GROUP_ADMITTED_AFTER_60000");const groups=record.accountEntries.events.filter(x=>x.label==="group");assert(groups[1].clock-groups[0].clock>=60000,"ACTUAL_AUTOMATIC_START_CADENCE_60000");const after=record.http.length;await newSameKey();assert.equal(record.http.length,after,"UTXO_SAME_KEY_REVISION_ZERO_AUTOMATIC_GET");assert((await currentView()).canReassess,"UTXO_SAME_KEY_REVISION_ACTIONABLE");await zero("AUTOMATIC_ONLY");
      }else throw Error("ACCOUNT_CASE_NOT_IMPLEMENTED "+name);
      const sourceEvents=record.accountEntries.events.filter(x=>x.label==="source"),stages=record.accountEntries.events.filter(x=>x.label==="stage");
      record.accountBudgets=stages.map(stage=>{const sources=sourceEvents.filter(x=>x.token===stage.token);assert(sources.length<=2,"ACTUAL_NON_OPERATION_MAX_TWO_SOURCE_INVOCATIONS");return{...stage,sourceInvocations:sources.length};});
      record.accountFinal={view:name.endsWith("dispose")?null:await currentView(),counts:counts(),getRequests:record.http.filter(x=>x.method==="GET").length,runtime:await page.evaluate(()=>({providerGets:window.synthetic.providerGets,providerAborts:window.synthetic.providerAborts,providerEvents:window.synthetic.providerEvents,enableCalls:window.synthetic.enableCalls,walletReads:window.synthetic.walletReads}))};
      if(name==="account-instrument"){await page.screenshot({path:path.join(output,"connected-360.png"),fullPage:true});await page.setViewportSize({width:1440,height:1000});await page.screenshot({path:path.join(output,"connected-1440.png"),fullPage:true});}
+     if(record.calibration)calibrations[record.calibration.kind]=record.calibration;
      record.passed=true;console.log("PASS actual /pool "+name);continue;
     }
     await page.getByRole("button",{name:"Connect wallet",exact:true}).waitFor();assert.equal(await page.evaluate(()=>window.synthetic.enableCalls),0,"NO_AUTO_ENABLE");assert.equal(await page.evaluate(()=>window.synthetic.control),"beacon","TRIPWIRE_RESPONDS");assert.deepEqual(await page.evaluate(()=>window.synthetic.controls),['unexpected-fetch','xhr','socket','events','beacon','signData','wallet-submit','persist-prompt','analytics'],'ALL_TRIPWIRES_RESPOND');
@@ -1606,6 +1851,7 @@ async function main(){
     record.passed=true;console.log("PASS actual /pool "+name);
    }catch(error){primary=error;record.failure=failureText(error);throw error;}finally{
     poolObserver?.stop();
+    if(page&&!page.isClosed())try{record.oracleCleanup=await page.evaluate(()=>{const s=window.synthetic;if(!s)return null;const count=s.oracleCleanups?.length??0;for(const cleanup of s.oracleCleanups??[])cleanup();s.oracleCleanups=[];return{count,subscriptionsAndObserversRemoved:true};});}catch(error){record.errors.push("INSTRUMENT_ORACLE_CLEANUP "+failureText(error));}
     await accountObserver?.stop();
     // Settle this case's served-chunk identity reads before any verdict; an unsettled read also disqualifies.
     if(!await Promise.race([Promise.allSettled(caseReads).then(()=>true),new Promise(r=>setTimeout(()=>r(false),10000))]))record.chunkIdentityFailures.push({kind:"unsettled",reads:caseReads.length});
@@ -1655,3 +1901,4 @@ async function main(){
  if(failure)throw failure;console.log("FLOW_RESULT "+JSON.stringify({cases:report.cases.length,passed:report.cases.filter(c=>c.passed).length,buildId:report.buildId,port,cleanup:report.cleanup}));
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});
+}
