@@ -428,6 +428,9 @@ export function createDelegationController(projectId: string) {
       show("refused", "The wallet changed or became unavailable. Reconnect to assess again.");
     } else if (state.phase === "disconnected" || state.phase === "disposed") {
       validated = null; summary = null; quiet = null; previousAccount = null; graceSnapshot = null; clearGrace(); emit();
+    } else if (previousAccount && (PERSONAL_PHASES.includes(phase) || phase === "waiting") && current && recovery().status === "pending" &&
+      !accountWork && !connecting && !operation && !status && !offer && !review) {
+      previousAccount = null; policy(current);
     } else if (!accountWork && !connecting && !operation && !status && !offer && !review && !RESULT_PHASES.includes(phase) && recovery().status === "absent" && current) {
       const previous = previousAccount; previousAccount = null;
       if (previous) {
@@ -445,7 +448,7 @@ export function createDelegationController(projectId: string) {
         if (snapshot && matches(snapshot, current) && PERSONAL_PHASES.includes(snapshot.phase)) {
           failureReason = snapshot.failureReason; quiet = snapshot.quiet;
           show(snapshot.phase, snapshot.message);
-        } else if (acceptedAccount === key(current)) policy(current); else emit();
+        } else policy(current);
       } else emit();
     } else { if (current) previousAccount = null; emit(); }
   });

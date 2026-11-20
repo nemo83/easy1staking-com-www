@@ -7,10 +7,10 @@ const sha = value => createHash("sha256").update(value).digest("hex");
 const root = process.argv.includes("--production-root") ? path.resolve(process.argv[process.argv.indexOf("--production-root") + 1]) : path.resolve(__dirname, ".."), source = path.join(root, "src/lib/site/delegation");
 const vector = require("./fixtures/stake-builder.json").vectors[0];
 const initialTime = 1596059091000 + Number(BigInt(vector.constructionSlot) - 4492800n) * 1000;
-const descriptors = [], socketRestores = [], modules = new Map(), overrides = new Map(), publicImports = new Map();
+const descriptors = [], descriptorChecks = [], socketRestores = [], modules = new Map(), overrides = new Map(), publicImports = new Map();
 let active, outward = 0;
 function replace(object, name, descriptor) {
-  const old = Object.getOwnPropertyDescriptor(object, name); descriptors.push(() => old ? Object.defineProperty(object, name, old) : delete object[name]);
+  const old = Object.getOwnPropertyDescriptor(object, name); descriptorChecks.push({ object, name, old }); descriptors.push(() => old ? Object.defineProperty(object, name, old) : delete object[name]);
   Object.defineProperty(object, name, { configurable: true, ...descriptor });
 }
 function refused(kind) { outward++; if (active) active.refused.push(kind); throw Error("REFUSED_OUTWARD_" + kind); }
@@ -66,7 +66,7 @@ function syntheticOwner() {
   const update = patch => { state = { ...state, ...patch }; for (const f of [...listeners]) f(); };
   function acquire() { update({ phase: "acquiring", observation: null }); }
   function observed(patch = {}) {
-    const binding = { networkId: 1, changeAddressHex: vector.addressHex, stakeKeyHash: vector.stakeKeyHash, rewardAddresses: [] };
+    const binding = active.binding ?? { networkId: 1, changeAddressHex: vector.addressHex, stakeKeyHash: vector.stakeKeyHash, rewardAddresses: [] };
     update({ phase: "observed", error: null, observation: { binding, inputs: { complete: true, utxos: [] }, bindingObservedAt: active.now, rewardsObservedAt: active.now, inputsObservedAt: active.now, finalBindingObservedAt: active.now }, ...patch });
   }
   async function read(connect, id) {
@@ -74,7 +74,7 @@ function syntheticOwner() {
     if (active.walletHold) await active.walletHold.promise;
     if (disposed || state.walletId === null) return;
     if (active.walletError) { update({ phase: "failed", error: active.walletError, observation: null, revision: state.revision + 1 }); return; }
-    observed();
+    active.onRead?.(); observed();
   }
   const owner = { getState: () => state, hasCurrentHandle: () => state.phase === "observed", connect: id => read(true, id), recheck: () => read(false),
     acquire, observed, revision() { acquire(); update({ revision: state.revision + 1 }); observed(); }, update,
@@ -98,10 +98,10 @@ function syntheticCoordinator() {
 }
 function harness() {
   const h = active = { now: initialTime, nextTimer: 0, timers: new Map(), scheduled: [], fired: [], cleared: 0, refused: [], deferred: [], controllers: [], emitted: [], walletReads: 0, sources: 0, signatures: 0,
-    result: () => assessment(), walletHold: null, walletError: null, statusHold: null, statusError: null, newError: null };
+    result: () => assessment(), binding: null, onRead: null, frames: [], walletHold: null, walletError: null, statusHold: null, statusError: null, newError: null };
   h.owner = syntheticOwner(); h.coordinator = syntheticCoordinator();
   h.c = controller.createDelegationController("synthetic-not-a-credential"); h.controllers.push(h.c);
-  h.unsubscribe = h.c.subscribe(() => h.emitted.push(h.c.getView()));
+  h.unsubscribe = h.c.subscribe(() => { const view = h.c.getView(); h.emitted.push(view); h.frames.push({ view, ownerPhase: h.owner.getState().phase, ownerRevision: h.owner.getState().revision }); });
   h.fire = async delay => {
     const timer = [...h.timers].find(([, x]) => x.delay === delay); assert(timer, "ACTUAL_CALLBACK_REGISTERED_" + delay);
     const [id, task] = timer; h.timers.delete(id); h.now = Math.max(h.now, task.deadline); h.fired.push({ id, delay: task.delay, deadline: task.deadline }); task.callback(); await settle();
@@ -200,9 +200,86 @@ for (const action of ["cancel", "dispose"]) test("late-source-cleanup-" + action
   d.release(assessment()); await pending; await settle(); assert.deepEqual(h.exact(), expected, "CANCELLED_LATE_REPLY_CANNOT_PUBLISH");
   if (action === "dispose") assert.equal(h.emitted.length, emitted, "DISPOSED_NO_LATE_EMIT");
 });
+function relevantStorage() { window.dispatchEvent({ type: "storage", key: coordinationModule.DELEGATION_RECORD_KEY }); }
+function bindCredential(h, credential) { h.binding = { networkId: 1, changeAddressHex: vector.addressHex.slice(0, 58) + credential, stakeKeyHash: credential, rewardAddresses: [] }; }
+function policyView(h, action, label) {
+  const v = h.c.getView(); assert.equal(v.phase, "unavailable", label); assert.equal(v.message, "Not available", label + "_MESSAGE");
+  assert.equal(v.failureReason, null, label + "_REASON"); assert.equal(v.stakeBalance, null, label + "_BALANCE"); assert.equal(v.stakingStatus, null, label + "_STATUS");
+  assert.equal(v.canReassess, action, label + "_ACTION");
+}
+function observedPolicyFrames(h, offset, credential) {
+  const frames = h.frames.slice(offset), observed = frames.filter(f => f.ownerPhase === "observed"); assert(observed.length > 0, "PENDING_OBSERVED_SUCCESSOR_REACHED");
+  for (const f of frames) {
+    if (f.ownerPhase === "acquiring" && f.ownerRevision === h.owner.getState().revision) assert.equal(f.view.stakeAddress, null, "ACQUIRING_NO_NEW_CREDENTIAL_ATTRIBUTION");
+    else if (f.ownerPhase === "observed") {
+      assert.equal(f.view.account, credential, "PENDING_CURRENT_CREDENTIAL"); assert.equal(f.view.stakeAddress, raw.stakeBech32(credential), "PENDING_CURRENT_ADDRESS");
+      assert.equal(f.view.phase, "unavailable", "PENDING_NO_STALE_PERSONAL_PHASE"); assert.equal(f.view.message, "Not available", "PENDING_NO_STALE_PERSONAL_MESSAGE");
+      assert.equal(f.view.failureReason, null); assert.equal(f.view.stakingStatus, null); assert.equal(f.view.stakeBalance, null); assert.equal(f.view.canReassess, false);
+    }
+  }
+}
+for (const [name, initial, changed] of [["pending-revision-EASY1-changed", "already-EASY1", true], ["pending-revision-ready-same", "ready", false]]) test(name, async h => {
+  await h.connect(assessment(initial)); const sources = h.sources, reads = h.walletReads; h.coordinator.pending();
+  const credential = changed ? "22".repeat(28) : vector.stakeKeyHash; if (changed) bindCredential(h, credential);
+  const offset = h.frames.length; h.owner.revision(); observedPolicyFrames(h, offset, credential); policyView(h, false, "PENDING_POLICY_CURRENT");
+  h.coordinator.absent(); relevantStorage(); policyView(h, true, "PENDING_CLEAR_IMMEDIATE_WITHOUT_REFRESH");
+  assert.equal(h.sources, sources, "PENDING_ZERO_ASSESSMENTS"); assert.equal(h.walletReads, reads, "PENDING_ZERO_WALLET_READS");
+});
+test("pending-policy-clear-during-acquisition", async h => {
+  await h.connect(); h.coordinator.pending(); h.owner.revision(); policyView(h, false, "PENDING_POLICY_BEFORE_ACQUISITION");
+  const sources = h.sources, reads = h.walletReads; h.owner.acquire(); h.coordinator.absent(); relevantStorage(); assert.equal(h.c.getView().phase, "waiting");
+  h.owner.observed(); policyView(h, true, "PENDING_CLEAR_OBSERVED_RETURN_ACTIONABLE"); assert.equal(h.sources, sources); assert.equal(h.walletReads, reads);
+});
+test("pending-revision-from-grace-waiting", async h => {
+  await h.connect(); h.owner.acquire(); await h.fire(10000); assert.equal(h.c.getView().phase, "waiting");
+  const sources = h.sources, reads = h.walletReads; h.coordinator.pending(); bindCredential(h, "22".repeat(28));
+  const offset = h.frames.length; h.owner.revision(); observedPolicyFrames(h, offset, "22".repeat(28)); policyView(h, false, "GRACE_WAITING_PENDING_SUCCESSOR_POLICY");
+  h.coordinator.absent(); relevantStorage(); policyView(h, true, "GRACE_WAITING_CLEAR_IMMEDIATE"); assert.equal(h.sources, sources); assert.equal(h.walletReads, reads);
+});
+test("absent-revision-changed-reconciles", async h => {
+  await h.connect(assessment("already-EASY1")); const sources = h.sources, reads = h.walletReads; bindCredential(h, "22".repeat(28));
+  const offset = h.emitted.length; h.result = () => assessment(); h.owner.revision(); await settle(); const v = h.c.getView();
+  assert.equal(h.emitted.slice(offset).filter(v => v.phase === "reconciling").length, 1, "ABSENT_CHANGED_ONE_AUTOMATIC_GROUP");
+  assert.equal(h.sources, sources + 1, "ABSENT_CHANGED_ONE_AUTOMATIC_SOURCE"); assert.equal(h.walletReads, reads, "AUTOMATIC_NO_WALLET_RECHECK");
+  assert.equal(v.account, "22".repeat(28)); assert.equal(v.stakeAddress, raw.stakeBech32("22".repeat(28))); assert.equal(v.phase, "ready", "ABSENT_CHANGED_CURRENT_SUMMARY");
+  assert.equal(v.stakingStatus, "undelegated"); assert.equal(v.stakeBalance, "100000000"); h.owner.acquire(); h.owner.observed(); await settle(); assert.equal(h.sources, sources + 1, "ONE_ACCEPTED_REVISION_COMPLETION");
+});
+test("exact-grace-return-outdated-policy", async h => {
+  await h.connect(); h.owner.revision(); policyView(h, true, "OUTDATED_POLICY_REACHED"); const expected = h.exact(), sources = h.sources;
+  await h.grace(expected); h.owner.observed(); assert.deepEqual(h.exact(), expected, "EXACT_OUTDATED_SNAPSHOT_RESTORED"); assert.equal(h.sources, sources);
+});
+test("previous-retired-deliberate-revision-cancel-refresh", async h => {
+  await h.connect(assessment("refused", "TRANSPORT")); h.onRead = () => h.owner.revision(); const d = h.holdSource(), pending = h.c.reassess(); await settle();
+  assert.equal(h.c.getView().phase, "assessing"); h.c.cancel(); const expected = h.exact(); assert.equal(expected.failureReason, "stop:cancel-idle");
+  d.release(assessment()); await pending; h.onRead = null; h.owner.acquire(); h.owner.observed();
+  assert.deepEqual(h.exact(), expected, "BUSY_RETIRED_PREVIOUS_CANNOT_OVERWRITE_STOP");
+});
+test("snapshot-invalidated-storage-reentry", async h => {
+  await h.connect(assessment("refused", "TRANSPORT")); const sources = h.sources; assert.equal(h.c.getView().failureReason, "source:TRANSPORT");
+  h.owner.acquire(); await h.fire(10000); relevantStorage(); assert.equal(h.c.getView().phase, "waiting"); assert.equal(h.c.getView().failureReason, null);
+  h.owner.observed(); policyView(h, true, "STORAGE_REENTRY_OUTDATED_NULL_REASON"); assert.equal(h.sources, sources);
+});
+for (const code of ["NO_FUNDS", "INELIGIBLE"]) test("pending-revision-hard-" + code, async h => {
+  await h.connect(assessment("refused", code)); const expected = h.exact(), sources = h.sources, reads = h.walletReads;
+  h.coordinator.pending(); h.owner.revision(); assert.deepEqual(h.exact(), expected, "PENDING_HARD_EXACT"); h.coordinator.absent(); relevantStorage();
+  assert.deepEqual(h.exact(), expected, "PENDING_CLEAR_HARD_EXACT"); assert.equal(h.sources, sources); assert.equal(h.walletReads, reads);
+});
+for (const mode of ["guarded-source-stop", "stop"]) test("pending-revision-" + mode, async h => {
+  await h.connect(); if (mode === "stop") h.c.cancel(); else { h.result = () => assessment("refused", "TRANSPORT"); await h.c.prepare(); }
+  const expected = h.exact(), sources = h.sources, reads = h.walletReads; assert.equal(expected.phase, "refused"); assert.equal(expected.canReassess, false);
+  h.coordinator.pending(); h.owner.revision(); assert.deepEqual(h.exact(), expected, "PENDING_GUARDED_STOP_EXACT"); h.coordinator.absent(); relevantStorage();
+  assert.deepEqual(h.exact(), expected, "PENDING_CLEAR_GUARDED_STOP_EXACT"); assert.equal(h.sources, sources); assert.equal(h.walletReads, reads);
+});
+for (const [name, error] of [["changed", "LOST"], ["check-later", "BUSY"]]) test("pending-revision-result-" + name, async h => {
+  await h.connect(); h.result = () => assessment("refused", "TRANSPORT"); await h.c.prepare(); h.coordinator.pending(); h.statusError = error;
+  await h.c.checkStatus(); await settle(); assert.equal(h.c.getView().phase, name); const expected = h.exact(), sources = h.sources, reads = h.walletReads;
+  h.owner.revision(); assert.deepEqual(h.exact(), expected, "PENDING_RESULT_EXACT"); h.coordinator.absent(); relevantStorage(); assert.deepEqual(h.exact(), expected, "PENDING_CLEAR_RESULT_EXACT");
+  assert.equal(h.sources, sources); assert.equal(h.walletReads, reads);
+});
 async function main() {
   assert.equal(process.version, "v24.22.1");
   const report = { registered: cases.map(c => c.name), executed: [], passed: [], failed: [], cases: [], overriddenModules: ["wallet-session", "chain-context", "coordination"], evidenceScope: "Controller UI-state transitions at controlled callbacks; no wallet/provider/ledger/financial/wall-time proof." };
+  console.log("CONTROLLER_MANIFEST " + JSON.stringify(cases.map(({ name, expectedRefused }) => ({ name, expectedRefused }))));
   try {
     replace(Date, "now", { value: () => active?.now ?? initialTime, writable: true });
     replace(globalThis, "fetch", { value: () => refused("fetch"), writable: true });
@@ -234,6 +311,9 @@ async function main() {
       }
       const result = { name: entry.name, passed: failure === null, failure, expectedRefused: entry.expectedRefused, actualRefused: h.refused.length, sources: h.sources, signatures: h.signatures,
         timers: { scheduled: h.scheduled, fired: h.fired, cleared: h.cleared, remaining: h.timers.size }, cleanup: { deferredReleased: h.deferred.every(d => d.done), ownerListeners: h.owner.listenerCount(), windowListeners: window.count(), documentListeners: document.count() } };
+      result.identity = { controllerSHA256: modules.get(path.join(source, "controller.ts")).sourceSHA256, testSHA256: sha(fs.readFileSync(__filename)),
+        loaderSHA256: sha(fs.readFileSync(path.join(__dirname, "lib/load-delegation-source.cjs"))), lockSHA256: sha(fs.readFileSync(path.join(root, "package-lock.json"))),
+        production: [...modules].map(([file, m]) => ({ file: path.relative(root, file), sourceSHA256: m.sourceSHA256, compiledSHA256: m.compiledSHA256 })) };
       report.cases.push(result); report[failure ? "failed" : "passed"].push(entry.name); console.log((failure ? "FAIL " : "PASS ") + entry.name + (failure ? " " + failure.message : "")); active = undefined;
     }
     assert(report.executed.length > 0); assert.deepEqual(report.executed, report.registered, "EXACT_EXECUTED_CASE_MANIFEST"); assert.equal(outward, report.cases.reduce((n, c) => n + c.expectedRefused, 0), "TOTAL_EXPECTED_OUTWARD");
@@ -243,7 +323,9 @@ async function main() {
     report.outward = outward; report.counts = { registered: report.registered.length, executed: report.executed.length, passed: report.passed.length, failed: report.failed.length };
     if (report.failed.length) process.exitCode = 1;
   } finally {
-    socketRestores.reverse().forEach(restore => restore()); descriptors.reverse().forEach(restore => restore()); modules.clear(); overrides.clear(); report.cleanup = { descriptorsRestored: true, loaderClosed: true };
+    socketRestores.reverse().forEach(restore => restore()); descriptors.reverse().forEach(restore => restore());
+    for (const { object, name, old } of descriptorChecks) assert.deepEqual(Object.getOwnPropertyDescriptor(object, name), old, "EXACT_GLOBAL_DESCRIPTOR_RESTORED_" + name);
+    modules.clear(); overrides.clear(); report.cleanup = { descriptorsRestored: true, loaderClosed: true };
     console.log("CONTROLLER_RESULT " + JSON.stringify(report));
   }
 }

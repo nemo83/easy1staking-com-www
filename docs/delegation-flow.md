@@ -97,6 +97,19 @@ Initial connect and deliberate source stages share the two-attempt/35-second
 replacement bound. Genuine wallet failures retain their original route.
 Unrelated storage and coordination probes preserve the current action/focus.
 
+If recovery is pending when a new observed revision supersedes a personal state,
+the card immediately replaces old eligibility or loyalty text with **Not
+available**, clears the old balance and status, and records only outdated
+assessment policy. This also resolves grace waiting when the new observation
+arrives. It makes no chain assessment, wallet read or recheck. Recovery keeps the
+Delegate action suppressed; clearing the pending record through the relevant
+storage event makes deliberate reassessment available immediately, without a
+refresh. Hard refusals, guarded stops, active work and transaction results retain
+their own state. After acquisition, an eligible waiting state first restores an
+exact matching grace snapshot; otherwise a valid observation resolves to outdated
+**Not available** with deliberate reassessment, never readiness.
+
+
 ## Ownership and submission
 
 The controller privately owns the existing wallet session, actual chain source,
@@ -1402,4 +1415,6 @@ browser callback scheduling or transport. The changed/check-later result
 representatives and the single positive personal-phase whitelist cover the
 result-state class; individual past-grace combinations for every other result
 phase remain unexecuted. Composed confirmed and dismissed regressions remain
-part of the browser suite.
+part of the browser suite. The two offline status-result representatives end at
+coordinator errors before the real verifier. Their expected outward count of
+zero therefore does not establish verifier-clock or transport coverage.
