@@ -108,6 +108,7 @@ interface AccountWork {
 const QUIET_CODES: readonly SourceCode[] = ["TRANSPORT", "AUTHORIZATION", "QUOTA", "NOT_FOUND", "TIMEOUT", "STALE", "COHERENCE", "RESPONSE", "JSON", "LIMIT", "INPUT"];
 const ACCOUNT_GRACE_MS = 10000, ACCOUNT_GROUP_MS = 35000, ACCOUNT_CADENCE_MS = 60000;
 const PERSONAL_PHASES: readonly DelegationView["phase"][] = ["ready", "already-EASY1", "unavailable"];
+const ACCOUNT_BUSY_PHASES: readonly DelegationView["phase"][] = ["connecting", "assessing", "reconciling"];
 interface Operation {
   readonly abort: AbortController;
   readonly revision: number;
@@ -219,6 +220,7 @@ export function createDelegationController(projectId: string) {
       const prior = recovery();
       if (prior.status === "absent") policy();
       else if (prior.status === "pending") show("other-pending", OTHER_PENDING);
+      else if (!RESULT_PHASES.includes(phase)) policy();
     }
   }
   function workCurrent(work: AccountWork, observation = false): boolean {
@@ -256,6 +258,10 @@ export function createDelegationController(projectId: string) {
   function endAccount(work: AccountWork): void {
     if (accountWork === work) accountWork = null;
     if (connecting === work.token) connecting = null;
+  }
+  function settleAccount(work: AccountWork): void {
+    if (accountWork === work && !disposed && !operation && !status && !offer && !review && ACCOUNT_BUSY_PHASES.includes(phase)) invalidateAccount(true);
+    else endAccount(work);
   }
   function waitObservation(work: AccountWork): Promise<boolean> {
     if (!workCurrent(work) || work.expired) return Promise.resolve(false);
@@ -301,7 +307,7 @@ export function createDelegationController(projectId: string) {
     show("reconciling", "Checking staking details…");
     try { const result = await accountSource(work); if (!workCurrent(work, true)) { fallback(work); return; } if (result) publish(result, "passive"); else fallback(work); }
     catch { fallback(work); }
-    finally { endAccount(work); emit(); }
+    finally { settleAccount(work); emit(); }
   }
   async function reassess(): Promise<void> {
     const click = presentation();
@@ -332,7 +338,7 @@ export function createDelegationController(projectId: string) {
     } catch {
       if (!workCurrent(work)) return;
       show("refused", failure("wallet", owner.getState().error));
-    } finally { endAccount(work); emit(); }
+    } finally { settleAccount(work); emit(); }
   }
   const fail = (): never => { throw new FlowFailure(); };
   function recovery(): RecoveryState { return coordinator.getState(); }
@@ -428,16 +434,16 @@ export function createDelegationController(projectId: string) {
       show("refused", "The wallet changed or became unavailable. Reconnect to assess again.");
     } else if (state.phase === "disconnected" || state.phase === "disposed") {
       validated = null; summary = null; quiet = null; previousAccount = null; graceSnapshot = null; clearGrace(); emit();
-    } else if (previousAccount && (PERSONAL_PHASES.includes(phase) || phase === "waiting") && current && recovery().status === "pending" &&
-      !accountWork && !connecting && !operation && !status && !offer && !review) {
+    } else if (current && recovery().status !== "absent" && !accountWork && !connecting && !operation && !status && !offer && !review &&
+      !RESULT_PHASES.includes(phase) && ((previousAccount && PERSONAL_PHASES.includes(phase)) || phase === "waiting" || ACCOUNT_BUSY_PHASES.includes(phase))) {
       previousAccount = null; policy(current);
     } else if (!accountWork && !connecting && !operation && !status && !offer && !review && !RESULT_PHASES.includes(phase) && recovery().status === "absent" && current) {
       const previous = previousAccount; previousAccount = null;
       if (previous) {
         if (previous.credential === current.credential) {
           const hard = previous.summary?.code;
-          if (previous.guarded || hard && !QUIET_CODES.includes(hard) && !((hard === "NO_FUNDS" || hard === "INELIGIBLE") &&
-            (previous.summary?.origin === "passive" || previous.summary?.origin === "summary"))) {
+          if (phase === "refused" && (previous.guarded || hard && !QUIET_CODES.includes(hard) && !((hard === "NO_FUNDS" || hard === "INELIGIBLE") &&
+            (previous.summary?.origin === "passive" || previous.summary?.origin === "summary")))) {
             if (previous.summary) summary = Object.freeze({ ...previous.summary, ...current, stakingStatus: null, stakeBalance: null });
             emit();
           }
@@ -512,7 +518,7 @@ export function createDelegationController(projectId: string) {
       try { code = owner.getState().error; } catch { code = null; }
       show("refused", failure("wallet", code));
     }
-    finally { endAccount(work); emit(); }
+    finally { settleAccount(work); emit(); }
   }
   async function fresh(op: Operation, previous?: Ready): Promise<Ready> {
     await tracked(owner.recheck()); current(op);

@@ -97,17 +97,35 @@ Initial connect and deliberate source stages share the two-attempt/35-second
 replacement bound. Genuine wallet failures retain their original route.
 Unrelated storage and coordination probes preserve the current action/focus.
 
-If recovery is pending when a new observed revision supersedes a personal state,
+If recovery is non-absent when a new observed revision supersedes a personal state,
 the card immediately replaces old eligibility or loyalty text with **Not
 available**, clears the old balance and status, and records only outdated
-assessment policy. This also resolves grace waiting when the new observation
-arrives. It makes no chain assessment, wallet read or recheck. Recovery keeps the
-Delegate action suppressed; clearing the pending record through the relevant
-storage event makes deliberate reassessment available immediately, without a
-refresh. Hard refusals, guarded stops, active work and transaction results retain
-their own state. After acquisition, an eligible waiting state first restores an
+assessment policy. This also resolves any current waiting state or orphan
+account-checking phase when the new observation arrives, even without a previous
+personal snapshot. It starts no new chain assessment, wallet RPC or recheck;
+local recovery-storage reads and view emissions still occur. Recovery keeps the
+Delegate action suppressed. A known record removed or replaced by another tab
+becomes sticky unknown, retaining its ID and blocking delegation until the
+existing reset/reload lifecycle. Invalid records likewise do not spontaneously
+recover. Storage that was unavailable without a known/lost/invalid record can
+recover on a successful empty read. The outdated action becomes visible on the
+next legitimate view emission or ordinary wallet refresh; storage becoming
+readable alone generates no event. A real relevant storage event can also expose
+the recovered action. Permanently unavailable storage conservatively blocks
+delegation and may retain the existing pending-oriented recovery notice.
+
+Hard refusals, guarded stops, live work and transaction results retain their own
+authority. Guarded origin protects an actual refusal, never a prior-revision
+already-EASY1 claim, waiting state or abandoned account-checking phase. When exact
+owned account work ends while still connecting, assessing or reconciling, its
+finally cleanup settles through current recovery policy. A late obsolete work
+item cannot overwrite a successor, healthy result or refusal. Pending retains
+its existing other-pending guidance, including changed guidance after known
+record removal. After acquisition, an eligible waiting state first restores an
 exact matching grace snapshot; otherwise a valid observation resolves to outdated
-**Not available** with deliberate reassessment, never readiness.
+**Not available** with deliberate reassessment, never readiness. Deliberate-origin
+NO_FUNDS/INELIGIBLE refusals still require reconnect; passive/summary origins keep
+their existing new-revision policy exception.
 
 
 ## Ownership and submission
@@ -1418,3 +1436,31 @@ phase remain unexecuted. Composed confirmed and dismissed regressions remain
 part of the browser suite. The two offline status-result representatives end at
 coordinator errors before the real verifier. Their expected outward count of
 zero therefore does not establish verifier-clock or transport coverage.
+
+The coordinator boundary models real storage observation order: writing a record
+does not itself establish known state; a valid read or relevant event payload
+does. Event payload processing precedes the controller handler, including valid
+old values on removal. Known loss and invalid latches stay sticky. The suite has
+no unrestricted reset to absent or synthetic own-resolution shortcut. Real
+cancellation, confirmation and dismissal authority remains covered by the
+separate browser suite, rather than inferred from this mock.
+
+The expanded ordinary offline catalog has 85 registered/executed cases. Against
+the unchanged repair baseline, 60 pass and 25 fail on named phase/message/action
+consequences; the repaired source passes all 85. Cases include guarded successful
+EASY1 and cancelled reconciliation revisions, exact refusal neighbors,
+unknown/invalid/unavailable revisions, waiting without a previous snapshot,
+orphan source-revision work, pre-event pending reads, transient unavailable
+storage before finally, and healthy post-show/successor negatives. Every case
+retains module hashes, exact outward-call counts, recovery-read/event witnesses,
+and timer/listener/deferred/global-descriptor cleanup. This is controller
+transition evidence; it makes no browser wall-time or native coordinator claim.
+
+After refusal-only retention, restoring from a consistent summary is a
+source-catalog equivalence candidate, not an isolated behavioral-kill claim.
+The separately declared legacy full waiting-branch fault combines summary
+derivation with an emit-only fallback; its intended credit is the restoration
+boundary only. The RESULT guard on the new nonpending invalidation fallback and
+the validated/previous capture boundary are preserved without claiming an
+unreachable isolated fault witness. Final browser/control verification remains
+a separate required check.
