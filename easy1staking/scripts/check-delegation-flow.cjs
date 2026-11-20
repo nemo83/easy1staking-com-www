@@ -5,6 +5,7 @@
 const fs=require("node:fs"),path=require("node:path"),assert=require("node:assert/strict"),net=require("node:net");
 const {spawn,spawnSync}=require("node:child_process"),{once}=require("node:events"),crypto=require("node:crypto");
 const {loadDelegationSource}=require("./lib/load-delegation-source.cjs");
+const poolRequestObservers=new Set();
 const fixture=require("./fixtures/delegation-flow.json"),chain=require("./fixtures/chain-context.json"),vectors=require("./fixtures/stake-builder.json").vectors,keys=require("./fixtures/wallet-signature.json");
 // The ledger report with x characters inserted directly before its canary: exactly one byte over the 16384-byte report limit.
 const OVERSIZED=(()=>{const l=fixture.reportReplies.ledger,i=l.indexOf("SYNTHETIC_PRIVATE_CANARY");return l.slice(0,i)+"x".repeat(16385-Buffer.byteLength(l))+l.slice(i);})();assert.equal(Buffer.byteLength(OVERSIZED),16385,"OVERSIZED_BODY_BYTES");
@@ -101,12 +102,108 @@ async function saveIdentity(page){await page.evaluate(()=>{
  const c=find();window.syntheticIdentity={document:document,controller:c,review:c?.getView().review,token:crypto.randomUUID()};window.syntheticIdentityRead=()=>{const current=find(),saved=window.syntheticIdentity;return {document:!!saved&&saved.document===document,controller:!!saved?.controller&&current===saved.controller,review:!!saved?.review&&current?.getView().review===saved.review,phase:current?.getView().phase,token:saved?.token??null};};
  });}
 async function assertIdentity(page,record){const reading=await page.evaluate(()=>window.syntheticIdentityRead?.()??{document:false,controller:false,review:false,phase:null,token:null});(record.identityReadings??=[]).push(reading);assert.equal(reading.document,true,"DOCUMENT_LIFETIME_RETAINED");assert(reading.controller&&reading.review&&reading.phase==='review',"CONTROLLER_REVIEW_RETAINED");}
+// The DOM's cached fiber is only a HostRoot anchor. Props come exclusively from the current tree's descent path.
+function currentPoolFactsSample(reset){
+ const fail=code=>{throw Error('CURRENT_POOL_FACTS_'+code);},own=(p,k)=>Object.prototype.hasOwnProperty.call(p,k);
+ const elements=document.querySelectorAll('#delegate .pool-data'),delegate=document.getElementById('delegate');
+ if(elements.length!==1||!delegate)fail('DOM_AMBIGUOUS');const element=elements[0];
+ const cached=Object.entries(element).find(([key])=>key.startsWith('__reactFiber$'))?.[1];
+ if(!cached)fail('FIBER_MISSING');let anchor=cached;const anchors=new Set();
+ while(anchor.tag!==3){if(anchors.has(anchor)||anchors.size>=256||!anchor.return)fail('ROOT_ANCHOR');anchors.add(anchor);anchor=anchor.return;}
+ const root=anchor.stateNode?.current;if(!root||root.tag!==3||root.stateNode!==anchor.stateNode||root.stateNode.current!==root)fail('ROOT_CURRENT');
+ const stack=[{fiber:root,path:[]}],seen=new Set(),matches=[];let visited=0;
+ while(stack.length){const {fiber,path}=stack.pop();if(seen.has(fiber)||++visited>50000||path.length>256)fail('TRAVERSAL_BOUND');seen.add(fiber);
+  const descent=path.concat(fiber);if(fiber.stateNode===element)matches.push(descent);
+  const siblings=new Set();for(let child=fiber.child;child;child=child.sibling){if(siblings.has(child)||siblings.size>=50000)fail('SIBLING_BOUND');siblings.add(child);stack.push({fiber:child,path:descent});}
+ }
+ if(matches.length!==1)fail('HOST_AMBIGUOUS');const path=matches[0],host=path.at(-1),boundary=path.findIndex(f=>f.stateNode===delegate);
+ if(host.tag!==5||boundary<0||boundary>=path.length-1||path[0]!==root||root.stateNode.current!==root)fail('CURRENT_PATH');
+ const hasProps=f=>(f.tag===0||f.tag===15)&&typeof f.type==='function'&&f.memoizedProps&&own(f.memoizedProps,'snapshot')&&own(f.memoizedProps,'renderedAt');
+ const owners=path.slice(boundary+1,-1).filter(hasProps);if(owners.length!==1)fail('OWNER_AMBIGUOUS');const owner=owners[0],props=owner.memoizedProps;
+ if(!Number.isSafeInteger(props.renderedAt)||props.renderedAt<0||!props.snapshot||typeof props.snapshot!=='object')fail('DIRECT_PROPS');
+ const stamp=f=>hasProps(f)&&Number.isSafeInteger(f.memoizedProps.renderedAt)?f.memoizedProps.renderedAt:null;
+ let cachedStamp=null,cachedDepth=0;const cachedSeen=new Set();for(let f=cached;f&&cachedDepth<256;f=f.return,cachedDepth++){if(cachedSeen.has(f))break;cachedSeen.add(f);if(hasProps(f)){cachedStamp=stamp(f);break;}}
+ if(reset)window.syntheticRscFactsElement=element;
+ return {renderedAt:props.renderedAt,current:stamp(owner),alternate:stamp(owner.alternate??{}),cached:cachedStamp,
+  currentRoot:true,rootTag:root.tag,rootIsAnchor:root===anchor,hostIsCached:host===cached,ownerDepth:path.indexOf(owner),hostDepth:path.length-1,delegateDepth:boundary,
+  pathTags:path.map(f=>f.tag),visited,freshDomLookup:true,elementChanged:window.syntheticRscFactsElement!==element,busy:element.getAttribute('aria-busy')};
+}
+// Only an active review-navigation observer receives Node fetch metadata. The original promise, arguments and rejection pass through unchanged.
+function observedFetch(...args){
+ if(!poolRequestObservers.size)return fetch(...args);
+ const listeners=[...poolRequestObservers],note=(observer,work)=>{try{return work();}catch(error){(observer.state.observationErrors??=[]).push(String(error));return null;}},tickets=listeners.map(observer=>note(observer,()=>observer.nodeStart(args)));
+ let result;try{result=fetch(...args);}catch(error){listeners.forEach((observer,i)=>note(observer,()=>observer.nodeEnd(tickets[i],null,error)));throw error;}
+ result.then(response=>listeners.forEach((observer,i)=>note(observer,()=>observer.nodeEnd(tickets[i],response,null))),error=>listeners.forEach((observer,i)=>note(observer,()=>observer.nodeEnd(tickets[i],null,error))));return result;
+}
+function observePoolRequests(page,origin,record){
+ const state=record.poolRequests={requests:[],mountAt:performance.now(),origin},requests=new Map();let active=true,sequence=0;
+ const relevant=url=>{try{const u=new URL(url);return u.origin===origin&&u.pathname==='/pool';}catch{return false;}};
+ const describe=(url,method,headers,source)=>{const prefetch=('next-router-prefetch' in headers)||/prefetch/i.test((headers.purpose??'')+' '+(headers['sec-purpose']??''));
+  const item={id:++sequence,url,method,headers,origin:source,rsc:headers.rsc==='1',prefetch,document:false,startedAt:performance.now(),observedEpoch:Date.now(),startEpoch:null,status:null,terminal:null,finished:{kind:'pending'}};state.requests.push(item);return item;};
+ const start=request=>{if(!active||!relevant(request.url()))return;const item=describe(request.url(),request.method(),request.headers(),'browser');item.document=request.isNavigationRequest();item.resourceType=request.resourceType();requests.set(request,item);};
+ const response=response=>{const item=requests.get(response.request());if(!active||!item)return;item.status=response.status();item.responseAt=performance.now();item.responseEpoch=Date.now();item.timing=response.request().timing();item.startEpoch=item.timing.startTime;
+  // Completion is diagnostic only. A pending/error result cannot supply the applied-props witness.
+  Promise.resolve().then(()=>active?response.finished():undefined).then(value=>{if(active)item.finished=value===null?{kind:'null'}:{kind:'error',value:String(value)};},error=>{if(active)item.finished={kind:'rejected',value:String(error)};});};
+ const end=kind=>request=>{const item=requests.get(request);if(!active||!item)return;item.terminal=kind;item.endAt=performance.now();item.failure=request.failure();item.timing=request.timing();item.startEpoch=item.timing.startTime;};
+ const finished=end('requestfinished'),failed=end('requestfailed');
+ const observer={state,windowStart:()=>{state.boundary=performance.now();state.boundaryEpoch=Date.now();},nodeStart:args=>{if(!active)return null;const input=args[0],init=args[1],url=typeof input==='string'||input instanceof URL?String(input):input.url;if(!relevant(url))return null;
+   const headers=Object.fromEntries(new Headers(init?.headers??input?.headers));const item=describe(url,init?.method??input?.method??'GET',headers,'node');item.startEpoch=item.observedEpoch;return item;},
+  nodeEnd:(item,response,error)=>{if(!active||!item)return;item.status=response?.status??null;item.endAt=performance.now();item.terminal=error?'node-fetch-rejected':'node-fetch-response';item.failure=error?String(error):null;item.finished={kind:'body-unobserved'};},
+  stop:()=>{if(!active)return;active=false;page.off('request',start);page.off('response',response);page.off('requestfinished',finished);page.off('requestfailed',failed);poolRequestObservers.delete(observer);state.observersRemoved=true;}};
+ page.on('request',start);page.on('response',response);page.on('requestfinished',finished);page.on('requestfailed',failed);poolRequestObservers.add(observer);return observer;
+}
+async function appliedPoolRefresh(page,record,observer){
+ const state=record.rscRefresh={verdict:'IN_PROGRESS',stage:'prior-settle',totalBudgetMs:15000,priorBudgetMs:5000,toleranceMs:5,requests:observer.state.requests,samples:[]},file=path.join(output,'review-navigation-rsc.json');
+ const persist=()=>fs.writeFileSync(file,JSON.stringify(state,null,2)),mark=stage=>{state.stage=stage;persist();};
+ const instrument=code=>{const error=Error('RSC_INSTRUMENT_'+code);error.instrument=true;return error;};
+ async function bounded(promise,ms,code){let timer;try{return await Promise.race([Promise.resolve(promise),new Promise((_,reject)=>{timer=setTimeout(()=>reject(instrument(code)),Math.max(1,ms));})]);}finally{clearTimeout(timer);}}
+ const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms)),epoch=value=>Number.isFinite(value)&&value>=0&&Math.abs(value-Date.now())<60000;
+ const sample=async deadline=>{if(observer.state.observationErrors?.length)throw instrument('NODE_OBSERVATION');const reading=await bounded(page.evaluate(currentPoolFactsSample,false),deadline-performance.now(),'APPLIED_PROPS_TIMEOUT');reading.sampleAt=performance.now();reading.sampleEpoch=Date.now();if(!Number.isSafeInteger(reading.renderedAt)||reading.renderedAt<0||!reading.currentRoot)throw instrument('CURRENT_PROPS_INVALID');return reading;};
+ let deadline=performance.now()+state.priorBudgetMs;
+ try{
+  let stable=null;for(;;){const reading=await sample(deadline),unsettled=state.requests.some(item=>!item.terminal);
+   if(!unsettled&&reading.busy==='false'){if(stable&&stable.renderedAt===reading.renderedAt&&reading.sampleAt-stable.sampleAt>=20){state.priorStable=[stable,reading];break;}if(!stable||stable.renderedAt!==reading.renderedAt)stable=reading;}else stable=null;
+   if(performance.now()>=deadline)throw instrument('PRIOR_SETTLE_TIMEOUT');await bounded(pause(25),deadline-performance.now(),'PRIOR_SETTLE_TIMEOUT');
+  }
+  state.priors=state.requests.map(item=>({...item,settledBeforeTrigger:!!item.terminal}));observer.windowStart();state.boundary=observer.state.boundary;state.boundaryEpoch=observer.state.boundaryEpoch;
+  state.before=await bounded(page.evaluate(currentPoolFactsSample,true),1000,'BEFORE_PROPS_TIMEOUT');state.beforeSampleAt=performance.now();state.beforeSampleEpoch=Date.now();
+  if(!Number.isSafeInteger(state.before.renderedAt)||state.before.renderedAt<0||!state.before.currentRoot)throw instrument('BEFORE_PROPS_INVALID');
+  mark('trigger');state.triggerAt=performance.now();deadline=state.triggerAt+state.totalBudgetMs;state.mountToTriggerMs=state.triggerAt-observer.state.mountAt;
+  state.triggerEpoch=Date.now();
+  await bounded(page.evaluate(()=>{window.synthetic.clockDeltaMs+=30001;document.dispatchEvent(new Event('visibilitychange'));}),deadline-performance.now(),'TRIGGER_TIMEOUT');
+  mark('applied-props');for(;;){
+   const windowRequests=state.requests.filter(item=>item.startedAt>=state.boundary);
+   if(windowRequests.length>1)throw instrument('REQUEST_COMPETING');
+   const item=windowRequests[0];if(item){
+    state.selectedRequestId=item.id;
+    if(item.origin!=='browser'||item.method!=='GET'||!item.rsc||item.prefetch||item.document||item.startedAt<state.triggerAt)throw instrument('REQUEST_NOT_OWNED');
+    if(item.status!==null&&item.status!==200)throw instrument('RESPONSE_STATUS');
+    if(item.status===200){
+     if(!epoch(state.triggerEpoch)||!epoch(item.startEpoch)||item.startEpoch<state.triggerEpoch-state.toleranceMs)throw instrument('REQUEST_CLOCK');
+     const reading=await sample(deadline);if(state.samples.length<5)state.samples.push(reading);state.latestSample=reading;persist();
+     if(reading.renderedAt>state.before.renderedAt&&reading.renderedAt>=Math.floor(item.startEpoch)-state.toleranceMs&&reading.sampleAt>item.startedAt){
+      if(!epoch(reading.renderedAt))throw instrument('SERVER_CLOCK');state.after=reading;
+      if(state.requests.filter(item=>item.startedAt>=state.boundary).length!==1)throw instrument('REQUEST_COMPETING');
+      state.verdict='APPLIED';state.elapsedMs=performance.now()-state.triggerAt;state.transport={terminal:item.terminal,finished:{...item.finished},failure:item.failure??null};mark('applied');
+      record.appliedRsc={url:item.url,status:item.status,requestId:item.id,before:state.before.renderedAt,after:reading.renderedAt,transport:state.transport};return record.appliedRsc;
+     }
+    }
+   }
+   if(!item&&performance.now()-state.triggerAt>=5000)throw instrument('REQUEST_MISSING');
+   if(performance.now()>=deadline)throw instrument('APPLIED_PROPS_TIMEOUT');await bounded(pause(50),deadline-performance.now(),'APPLIED_PROPS_TIMEOUT');
+  }
+ }catch(error){state.verdict='INCONCLUSIVE';state.failure=failureText(error);mark('diagnostics');
+  const capture=async(label,work)=>{try{state[label]=await bounded(work(),1000,'DIAGNOSTIC_TIMEOUT');}catch(diagnostic){state[label]={failure:failureText(diagnostic)};}persist();};
+  await Promise.all([capture('identity',()=>page.evaluate(()=>window.syntheticIdentityRead?.()??null)),capture('dom',()=>page.content().then(html=>{fs.writeFileSync(path.join(output,'rsc-failure.html'),html);return {saved:true};})),capture('screenshot',()=>page.screenshot({path:path.join(output,'rsc-failure.png'),timeout:900}).then(()=>({saved:true})))]);mark('inconclusive');throw error.instrument?error:instrument('OBSERVATION '+failureText(error));
+ }finally{observer.stop();state.observersRemoved=true;persist();}
+}
+
 async function main(){
  const port=await freePort(),origin="http://127.0.0.1:"+port,env={PATH:path.dirname(process.execPath)+":/usr/bin:/bin",HOME:output,TMPDIR:output,NEXT_TELEMETRY_DISABLED:"1",NODE_OPTIONS:"--require="+options.preload};
  let server,browser,serverChildren=[],failure;const pending=[];report.port=port;
  try{
   const log=fs.openSync(path.join(output,"server.log"),"w");server=spawn(process.execPath,[path.join(app,"node_modules/next/dist/bin/next"),"start","--hostname","127.0.0.1","--port",String(port)],{cwd:app,env,stdio:["ignore",log,log]});fs.closeSync(log);report.serverPid=server.pid;
-  let ready=false;for(let i=0;i<120;i++){assert.equal(server.exitCode,null,"SERVER_EXIT");try{const r=await fetch(origin+"/pool");if(r.status===200){ready=true;break;}}catch{}await new Promise(r=>setTimeout(r,100));}assert(ready,"SERVER_READY");
+  let ready=false;for(let i=0;i<120;i++){assert.equal(server.exitCode,null,"SERVER_EXIT");try{const r=await observedFetch(origin+"/pool");if(r.status===200){ready=true;break;}}catch{}await new Promise(r=>setTimeout(r,100));}assert(ready,"SERVER_READY");
   const {chromium}=require(options.playwright);const executable=options.chromium;
   report.tools={playwright:options.playwright,playwrightPackageSha256:sha(fs.readFileSync(playwrightMetadata)),chromium:executable};
   report.chromium={path:executable,sha256:sha(fs.readFileSync(executable))};browser=await chromium.launch({executablePath:executable,headless:true,env:{PATH:env.PATH,HOME:output,TMPDIR:process.env.TMPDIR},args:["--no-sandbox","--disable-background-networking","--disable-component-update","--no-first-run"]});report.chromium.version=browser.version();
@@ -173,7 +270,7 @@ async function main(){
    // One input below fee plus minimum change, identical in the wallet CBOR and the provider rows.
    if(name==="insufficient-funds"){const amount=[{unit:"lovelace",quantity:fixture.insufficientFundsLovelace}];s.routes.get("/addresses/"+address+"/utxos")[0].amount=amount;s.routes.get(`/txs/${chain.fundingId}/utxos`).outputs[0].amount=clone(amount);}
    const pageOrigin=["approved-origin","hint-approved"].includes(name)?"https://easy1staking.com":["preview-origin","hint-preview"].includes(name)?"https://preview.easy1staking.com":origin;
-   const context=await browser.newContext({viewport:{width:name==="hint-desktop"?1440:360,height:800},hasTouch:name.startsWith("hint-")&&name!=="hint-desktop",serviceWorkers:"block"});let page,primary,closing=false,onResponse;try{
+   const context=await browser.newContext({viewport:{width:name==="hint-desktop"?1440:360,height:800},hasTouch:name.startsWith("hint-")&&name!=="hint-desktop",serviceWorkers:"block"});let page,primary,closing=false,onResponse,poolObserver;try{
     // Page-side 360 px layout samples arrive here from every page of the context, across navigations and reloads.
     await context.exposeFunction("syntheticLayout",sample=>{record.layout.samples.push(sample);});
     await context.exposeFunction("syntheticSign",unsigned=>{
@@ -271,7 +368,7 @@ async function main(){
     },{baseTime,chain,mode:name,delay:fixture.postReplyReadDelayMs,pendingRecord:fixture.otherTabRecord});
     await context.route("**/*",async route=>{
      const request=route.request(),u=new URL(request.url());if(u.origin===pageOrigin&&request.method()==="GET"){
-      if(pageOrigin===origin)return route.continue();const local=await fetch(origin+u.pathname+u.search);return route.fulfill({status:local.status,headers:Object.fromEntries([...local.headers].filter(([k])=>!["content-encoding","content-length","transfer-encoding"].includes(k))),body:Buffer.from(await local.arrayBuffer())});
+      if(pageOrigin===origin)return route.continue();const local=await observedFetch(origin+u.pathname+u.search);return route.fulfill({status:local.status,headers:Object.fromEntries([...local.headers].filter(([k])=>!["content-encoding","content-length","transfer-encoding"].includes(k))),body:Buffer.from(await local.arrayBuffer())});
      }
      if(u.origin!=="https://cardano-mainnet.blockfrost.io"||!u.pathname.startsWith("/api/v0/")){report.unexpected.push({url:request.url(),method:request.method()});return route.abort();}
      const p=u.pathname.slice(7),entry={url:request.url(),method:request.method(),path:p,at:Date.now()};record.http.push(entry);
@@ -384,6 +481,7 @@ async function main(){
      return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(value),headers:{"access-control-allow-origin":"*"}});
     });
     page=await context.newPage();page.on("pageerror",e=>record.errors.push(String(e)));
+    if(name==="review-navigation")poolObserver=observePoolRequests(page,pageOrigin,record);
     const statusLine=()=>page.evaluate(()=>document.querySelector('#delegate [role="status"]')?.textContent||"");
     const currentView=()=>page.evaluate(()=>{let fiber=Object.entries(document.getElementById('delegate')).find(([k])=>k.startsWith('__reactFiber$'))[1];for(;fiber;fiber=fiber.return){let state=fiber.memoizedState;while(state){const c=state.memoizedState?.current;if(c?.getView&&c?.approve)return JSON.parse(JSON.stringify(c.getView()));state=state.next;}}throw Error('CONTROLLER_REF_NOT_FOUND');});
     // Exact stop copy and machine reason for the listed pre-send stops, after a fixed settle; the text is asserted before the reason.
@@ -401,7 +499,7 @@ async function main(){
      }else{
       assert.equal(await opener.count(),1,"UNIFIED_CONNECT_PRIMARY_PRESENT");
       if(name==="unified-entry"){
-       const initial=await fetch(origin+"/pool").then(r=>r.text());assert.equal((initial.match(/<h1(?:\s|>)/g)||[]).length,1,"ONE_SSR_H1");
+       const initial=await observedFetch(origin+"/pool").then(r=>r.text());assert.equal((initial.match(/<h1(?:\s|>)/g)||[]).length,1,"ONE_SSR_H1");
        assert.equal(await page.locator('#delegate h1').count(),1,"UNIFIED_HEADING");assert.equal(await page.locator('#delegate .pool-data').count(),1,"UNIFIED_FACTS");assert.equal(await page.locator('#delegate [data-wallet-card]').count(),1,"UNIFIED_CARD");
        assert.equal(await page.locator('header .nav-pool a.stake-nav').getAttribute('href'),'/pool#delegate',"HEADER_ENTRY_TARGET");await page.screenshot({path:path.join(output,"disconnected-360.png"),fullPage:true});
        const order=await page.evaluate(()=>{const r=document.getElementById('delegate'),a=r.querySelector('[data-wallet-card]'),f=r.querySelector('.pool-data');return {action:a.getBoundingClientRect().top,facts:f.getBoundingClientRect().top,story:!!(r.compareDocumentPosition(document.getElementById('pool-identity-title'))&Node.DOCUMENT_POSITION_FOLLOWING)};});assert(order.action<order.facts&&order.story,"MOBILE_ACTION_BEFORE_FACTS_STORY");
@@ -433,6 +531,7 @@ async function main(){
        if(name==="review-content"){await page.screenshot({path:path.join(output,"review-360.png"),fullPage:true});await page.setViewportSize({width:1440,height:1000});await page.screenshot({path:path.join(output,"review-1440.png"),fullPage:true});await page.setViewportSize({width:360,height:800});}
        if(name==="review-navigation"){
         await saveIdentity(page);await confirm.focus();
+        const rsc=await appliedPoolRefresh(page,record,poolObserver);assert.equal(rsc.status,200,"FACTS_REFRESH_RSC_APPLIED");record.passiveRefreshFocusRetained=await page.evaluate(()=>{const confirm=document.querySelector('[aria-label="Delegation review"] button');return !!confirm&&document.activeElement===confirm;});await assertIdentity(page,record);assert.equal(record.passiveRefreshFocusRetained,true,"PASSIVE_REFRESH_FOCUS_RETAINED");
         for(const width of [1440,360]){await page.setViewportSize({width,height:900});for(const hash of ['', '#delegate','#other']){await page.evaluate(hash=>history.replaceState(history.state,'','/pool'+hash),hash);for(const kind of ['Stake','Pool']){if(width===360)await page.getByRole('button',{name:/^Menu/}).click();const nav=page.getByRole('navigation',{name:width===360?'Mobile navigation':'Main navigation',exact:true}),link=kind==='Stake'?(width===360?nav.getByRole('link',{name:/Stake with EASY1/}):page.locator('header .nav-pool a.stake-nav')):nav.getByRole('link',{name:'Pool',exact:true});assert(await link.isVisible(),"NAVIGATION_LINK_ACTIONABLE");await link.click();assert.equal(new URL(page.url()).hash,hash,"SAME_PATH_URL_UNCHANGED");if(width===360)assert.equal(await page.getByRole('button',{name:/^Menu/}).getAttribute('aria-expanded'),'false',"MOBILE_MENU_CLOSED");await assertIdentity(page,record);}}}
         await page.setViewportSize({width:1440,height:1000});
         const focusLink=page.locator('header .nav-pool a.stake-nav');await focusLink.scrollIntoViewIfNeeded();await confirm.focus();
@@ -441,7 +540,6 @@ async function main(){
         await focusLink.evaluate(e=>e.addEventListener('mousedown',event=>event.preventDefault(),{once:true}));assert(await focusLink.isVisible(),"FOCUS_BOUNDARY_ACTIONABLE");await focusLink.click();assert.equal(await confirm.evaluate(e=>document.activeElement===e),true,"SENSITIVE_FOCUS_RETAINED");await assertIdentity(page,record);
         await page.evaluate(()=>{history.pushState(history.state,'','/pool#other');history.pushState(history.state,'','/pool#delegate');history.back();});await page.waitForTimeout(500);await assertIdentity(page,record);
         await confirm.focus();
-        const response=page.waitForResponse(r=>r.url().includes('/pool')&&r.request().headers()['rsc']==='1');await page.evaluate(()=>{window.synthetic.clockDeltaMs+=30001;document.dispatchEvent(new Event('visibilitychange'));});const rsc=await response;await rsc.finished();await page.waitForTimeout(500);record.completedRsc={url:rsc.url(),status:rsc.status()};assert.equal(rsc.status(),200,"FACTS_REFRESH_RSC_COMPLETED");await assertIdentity(page,record);assert.equal(await confirm.evaluate(e=>document.activeElement===e),true,"PASSIVE_REFRESH_FOCUS_RETAINED");
        }
       }
      }
@@ -1336,6 +1434,7 @@ async function main(){
     }
     record.passed=true;console.log("PASS actual /pool "+name);
    }catch(error){primary=error;record.failure=failureText(error);throw error;}finally{
+    poolObserver?.stop();
     // Settle this case's served-chunk identity reads before any verdict; an unsettled read also disqualifies.
     if(!await Promise.race([Promise.allSettled(caseReads).then(()=>true),new Promise(r=>setTimeout(()=>r(false),10000))]))record.chunkIdentityFailures.push({kind:"unsettled",reads:caseReads.length});
     if(page&&!page.isClosed()){try{record.terminal=await page.evaluate(()=>({text:document.querySelector('#delegate')?.textContent||document.body.textContent,submitDispatches:window.synthetic?.submitDispatches??null,signCalls:window.synthetic?.signCalls,tripwires:window.synthetic?.tripwires,replyAt:window.synthetic?.replyAt??null,attemptAt:window.synthetic?.attemptAt??null,enableCalls:window.synthetic?.enableCalls??null,layoutBatches:window.synthetic?.layoutBatches??null,preStyleBatches:window.synthetic?.preStyleBatches??null,probedSamples:window.synthetic?.probedSamples??null,visibility:document?.visibilityState??null,visibilityTransition:window.synthetic?.visibilityTransition??null,faultAt:window.synthetic?.faultAt??null,faultKind:window.synthetic?.faultKind??null,retainedAtAttempt:window.synthetic?.retainedAtAttempt??null}));}catch{}}
