@@ -87,6 +87,7 @@ function sourceOracleKit(){
  }
  const ownedPublication=record=>record.progress&&[record.publication,record.terminal].find(value=>value&&!busy(value.view))||null;
  function inputOnce(controller,snapshot,enqueue=queueMicrotask){
+  if(!controller)throw Error("INSTRUMENT_PUBLIC_INPUT_CONTROLLER_MISSING");
   const record={sawNull:false,observed:null,failure:null,errors:[]};let off=()=>{},closed=false,queued=false;
   off=controller.subscribe(()=>{try{const view=controller.getView();if(closed||queued)return;
    if(view.account===null){record.sawNull=true;return;}if(!record.sawNull)return;
@@ -128,6 +129,18 @@ function sourceOracleKit(){
  function finalEvent(oracle,event){if(!oracle.finalArm||event.path!=="/api/v0/blocks/latest"||event.sourceAt!==oracle.finalArm.sourceAt||event.id<=oracle.finalArm.metadataId)return null;
   const r={id:event.id,status:null,done:false,released:false,task:false,error:null,complete:false,sourceAt:event.sourceAt,document:oracle.document,armed:true};oracle.finalReads.push(r);oracle.finalArm=null;return r;
  }
+ async function captureFinalIdentity(state,binding,read,abort){
+  try{return await read();}catch(error){
+   const diagnostic={binding:structuredClone(binding),error:String(error?.message??error),abortError:null};
+   state.finalReadDiagnostic=diagnostic;state.finalReadError=error;
+   try{await abort();}catch(cleanupError){diagnostic.abortError=String(cleanupError?.message??cleanupError);}return null;
+  }
+ }
+ function checkFinalDiagnostic(state,binding){
+  const diagnostic=state.finalReadDiagnostic;if(!diagnostic)return;
+  if(JSON.stringify(diagnostic.binding)!==JSON.stringify(binding))throw Error("INSTRUMENT_FINAL_READ_DIAGNOSTIC_BINDING");
+  throw state.finalReadError;
+ }
  function readyOnce(controller,qualify,action,snapshot,enqueue=queueMicrotask){
   const record={fired:0,emission:null,continuation:null};let off=()=>{},closed=false;
   off=controller.subscribe(()=>{const view=controller.getView();if(closed||!qualify(view))return;closed=true;off();record.fired++;record.emission=snapshot();action();enqueue(()=>{record.continuation=snapshot();});});
@@ -144,7 +157,12 @@ function sourceOracleKit(){
  function taskSnapshot(record,snapshot,Channel=MessageChannel){
   const channel=new Channel();channel.port1.onmessage=()=>{try{record.view=snapshot();record.task=true;}catch(error){record.error=String(error);}finally{channel.port1.close();channel.port2.close();}};channel.port2.postMessage(null);
  }
- return{completed,busy,relative,needsPreparation,preparation,watchStage,ownedPublication,inputOnce,inputEvidence,carrier,carrierChanged,negativeEvidence,finalRead,cancellation,missWindow,bound,armFinal,finalEvent,readyOnce,readerObserver,taskSnapshot};
+ return{completed,busy,relative,needsPreparation,preparation,watchStage,ownedPublication,inputOnce,inputEvidence,carrier,carrierChanged,negativeEvidence,finalRead,cancellation,missWindow,bound,armFinal,finalEvent,captureFinalIdentity,checkFinalDiagnostic,readyOnce,readerObserver,taskSnapshot};
+}
+function assertPublicInput(r,record=null){
+ const evidence=sourceOracleKit().inputEvidence(r);
+ if(record)(record.inputProgress??={})[r.key]=structuredClone({...r,evidence});
+ assert.deepEqual(r.errors,[],"INSTRUMENT_PUBLIC_INPUT_CALLBACK");assert(evidence.progress,"INSTRUMENT_PUBLIC_INPUT_PROGRESS");assert(evidence.accountMatch,"PUBLIC_INPUT_CURRENT_ACCOUNT");assert(evidence.hasRewards,"INSTRUMENT_PUBLIC_INPUT_REWARD_REPLY");assert(evidence.rewardsMatch,"INSTRUMENT_PUBLIC_INPUT_EXACT_REWARD_REPLY");r.changedRewards=evidence.changedRewards;return r;
 }
 // The caller inventory is taken from executable AST nodes, including each enclosing
 // case branch. A good pure predicate cannot compensate for an unwired caller.
@@ -186,7 +204,55 @@ function accountCallerGate(source){
  const quietCall=calls(block,"beginStage").find(node=>node.arguments[0]?.text==="quiet-chain");let quietGuard=quietCall;
  while(quietGuard&&quietGuard!==block&&!ts.isConditionalExpression(quietGuard))quietGuard=quietGuard.parent;
  assert(quietGuard&&ts.isConditionalExpression(quietGuard)&&quietGuard.condition.getText(tree)==='name==="account-post-show-cancel"'&&quietGuard.whenTrue.kind===ts.SyntaxKind.NullKeyword&&quietGuard.whenFalse.getStart(tree)<=quietCall.getStart(tree),"INSTRUMENT_POST_SHOW_NO_GENERIC_STAGE");
- return{cases,sites,inputSites,preparation:{start:preparation[0].arguments[2].getStart(tree),end:preparation[0].arguments[2].end},selection:{start:selection[0].getStart(tree),end:selection[0].end},ownedSelection:{start:ownedSelection[0].getStart(tree),end:ownedSelection[0].end},negativeProjection:{start:negative[0].arguments[0].getStart(tree),end:negative[0].arguments[0].end},reconnectOrder:{start:setup.getStart(tree),end:arm.end,replacement:arm.getText(tree)+"\n"+setup.getText(tree)},quietGuard:{start:quietGuard.getStart(tree),end:quietGuard.end,replacement:quietGuard.whenFalse.getText(tree)},subscription:{start:calls(fn("beginAccountStage"),"watchStage")[0].expression.getStart(tree),end:calls(fn("beginAccountStage"),"watchStage")[0].expression.end}};
+ return{representation:connectedCallerGate(source),cases,sites,inputSites,preparation:{start:preparation[0].arguments[2].getStart(tree),end:preparation[0].arguments[2].end},selection:{start:selection[0].getStart(tree),end:selection[0].end},ownedSelection:{start:ownedSelection[0].getStart(tree),end:ownedSelection[0].end},negativeProjection:{start:negative[0].arguments[0].getStart(tree),end:negative[0].arguments[0].end},reconnectOrder:{start:setup.getStart(tree),end:arm.end,replacement:arm.getText(tree)+"\n"+setup.getText(tree)},quietGuard:{start:quietGuard.getStart(tree),end:quietGuard.end,replacement:quietGuard.whenFalse.getText(tree)},subscription:{start:calls(fn("beginAccountStage"),"watchStage")[0].expression.getStart(tree),end:calls(fn("beginAccountStage"),"watchStage")[0].expression.end}};
+}
+function connectedCallerGate(source){
+ const ts=require("typescript"),tree=ts.createSourceFile("check-delegation-flow.cjs",source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS),nodes=[];
+ const walk=node=>{nodes.push(node);ts.forEachChild(node,walk);};walk(tree);
+ const findFunction=name=>{const found=nodes.filter(n=>ts.isFunctionDeclaration(n)&&n.name?.text===name);assert.equal(found.length,1,"INSTRUMENT_CONNECTED_FUNCTION_"+name);return found[0];};
+ const calls=(node,name)=>{const result=[];const visit=n=>{if(ts.isCallExpression(n)&&(ts.isIdentifier(n.expression)?n.expression.text:ts.isPropertyAccessExpression(n.expression)?n.expression.name.text:null)===name)result.push(n);ts.forEachChild(n,visit);};visit(node);return result;};
+ const span=node=>({start:node.getStart(tree),end:node.end,source:node.getText(tree)}),main=findFunction("main");
+ const expected=[["confirm-wallet-switch",'name==="confirm-different-wallet"'],["retry-wallet-switch",'name==="retry-account-change"'],["retry-inflight-wallet-switch",'name.startsWith("retry-inflight-")']];
+ const arms=calls(main,"armPublicInput").filter(n=>expected.some(([key])=>n.arguments[1]?.text===key));
+ assert.deepEqual(arms.map(n=>n.arguments[1].text).sort(),expected.map(([key])=>key).sort(),"INSTRUMENT_CONNECTED_CALLER_INVENTORY");
+ const sites=[];
+ for(const [key,branch] of expected){
+  const arm=arms.find(n=>n.arguments[1].text===key);let block=arm.parent;while(block&&!ts.isBlock(block))block=block.parent;
+  const parents=[];for(let n=block.parent;n;n=n.parent)if(ts.isIfStatement(n))parents.push(n.expression.getText(tree));
+  assert(parents.includes(branch),"INSTRUMENT_CONNECTED_BRANCH_"+key);
+  const unique=(name,label,predicate=()=>true)=>{const found=calls(block,name).filter(predicate);assert.equal(found.length,1,label+key);return found[0];};
+  const bind=unique("bindPublicController","INSTRUMENT_CONNECTED_BIND_");
+  assert.equal(arm.arguments[2]?.getText(tree),"B","INSTRUMENT_CONNECTED_EXPECTED_B_"+key);
+  const action=unique("evaluate","INSTRUMENT_CONNECTED_SWITCH_",n=>n.arguments[0]?.getText(tree).includes("window.synthetic.address="));
+  const dispatch=unique("evaluate","INSTRUMENT_CONNECTED_DISPATCH_",n=>n.arguments[0]?.getText(tree).includes('new Event("focus")'));
+  const input=unique("publicInput","INSTRUMENT_CONNECTED_INPUT_",n=>n.arguments[1]?.text===key);
+  assert.equal(input.arguments[2]?.getText(tree),"record","INSTRUMENT_CONNECTED_EVIDENCE_"+key);
+  assert.equal(calls(block,"waitForFunction").filter(n=>n.getText(tree).includes("textContent.includes")).length,0,"INSTRUMENT_CONNECTED_RAW_DOM_WAITER_"+key);
+  const semantic=unique("equal","INSTRUMENT_CONNECTED_SEMANTIC_",n=>n.arguments[2]?.text==="CONNECTED_STAKE_ADDRESS_PROJECTION");
+  assert.equal(semantic.arguments[0].getText(tree),"input.observed.view.stakeAddress","INSTRUMENT_CONNECTED_SELECTED_ADDRESS_"+key);
+  assert.equal(semantic.arguments[1].getText(tree),"raw.stakeBech32(B)","INSTRUMENT_CONNECTED_EXPECTED_ADDRESS_"+key);
+  const projection=unique("projectAccountDom","INSTRUMENT_CONNECTED_PROJECTION_",n=>n.arguments[3]?.text===key);
+  assert.equal(projection.arguments[2].getText(tree),"{...input.observed,beforeDom:input.beforeDom}","INSTRUMENT_CONNECTED_CAPTURED_PROJECTION_"+key);
+  const ordered=[bind,arm,action,dispatch,input,semantic,projection];assert(ordered.every((n,i)=>!i||ordered[i-1].end<n.getStart(tree)),"INSTRUMENT_CONNECTED_ORDER_"+key);
+  sites.push({key,branch,bind:span(bind),arm:span(arm),action:span(action),dispatch:span(dispatch),input:span(input),semantic:span(semantic),projection:span(projection)});
+ }
+ const confirmationA=calls(main,"assert").filter(n=>n.arguments[1]?.text==="CONFIRMATION_NAMES_CREDENTIAL_A"),confirmationB=calls(main,"assert").filter(n=>n.arguments[1]?.text==="CONFIRMATION_NEVER_NAMES_CONNECTED_WALLET");
+ assert.equal(confirmationA.length,1,"INSTRUMENT_CONNECTED_CONFIRMATION_A");assert.equal(confirmationA[0].arguments[0].getText(tree),"region.includes(chain.stakeKeyHash)","INSTRUMENT_CONNECTED_CONFIRMATION_A");
+ assert.equal(confirmationB.length,1,"INSTRUMENT_CONNECTED_CONFIRMATION_NOT_B");assert.equal(confirmationB[0].arguments[0].getText(tree),"!region.includes(B)","INSTRUMENT_CONNECTED_CONFIRMATION_NOT_B");
+ const input=findFunction("publicInput"),observe=calls(input,"observeUntil");assert.equal(observe.length,1,"INSTRUMENT_CONNECTED_INPUT_OBSERVER");
+ assert.equal(observe[0].arguments[1].getText(tree),"r=>r?.sawNull&&!!r.observed","INSTRUMENT_CONNECTED_ANY_OBSERVED_INPUT");
+ const acceptance=uniqueCall(input,"assertPublicInput","INSTRUMENT_CONNECTED_INPUT_ASSERTION_WIRING");assert.equal(acceptance.arguments[1]?.getText(tree),"record","INSTRUMENT_CONNECTED_INPUT_RECORD_WIRING");
+ function uniqueCall(node,name,label){const found=calls(node,name);assert.equal(found.length,1,label);return found[0];}
+ const check=findFunction("assertPublicInput"),capture=nodes.filter(n=>ts.isCallExpression(n)&&n.expression.getText(tree)==="structuredClone"&&n.getStart(tree)>check.getStart(tree)&&n.end<check.end);
+ assert.equal(capture.length,1,"INSTRUMENT_CONNECTED_PREASSERT_EVIDENCE");assert(calls(check,"deepEqual")[0].getStart(tree)>capture[0].end,"INSTRUMENT_CONNECTED_PREASSERT_ORDER");
+ const inflight=sites.find(site=>site.key==="retry-inflight-wallet-switch");let inflightBlock=arms.find(n=>n.arguments[1].text===inflight.key).parent;while(inflightBlock&&!ts.isBlock(inflightBlock))inflightBlock=inflightBlock.parent;inflightBlock=inflightBlock.parent;while(inflightBlock&&!ts.isBlock(inflightBlock))inflightBlock=inflightBlock.parent;
+ const release=uniqueCall(inflightBlock,"releaseVerify","INSTRUMENT_CONNECTED_VERIFY_RELEASE"),settle=uniqueCall(inflightBlock,"settle","INSTRUMENT_CONNECTED_RETRY_SAMPLE");
+ const held=calls(inflightBlock,"assert").find(n=>n.arguments[1]?.text==="INSTRUMENT_ACCOUNT_ACQUISITION_VERIFY_HELD");assert(held&&held.getStart(tree)>inflight.projection.end&&held.end<release.getStart(tree)&&release.end<settle.getStart(tree),"INSTRUMENT_CONNECTED_HELD_PREFIX_ORDER");
+ const finalCapture=uniqueCall(main,"captureFinalIdentity","INSTRUMENT_FINAL_IDENTITY_CAPTURE_WIRING"),finalPoll=uniqueCall(main,"checkFinalDiagnostic","INSTRUMENT_FINAL_IDENTITY_POLL_WIRING");
+ assert.equal(finalCapture.arguments[0].getText(tree),"st","INSTRUMENT_FINAL_IDENTITY_CASE_OWNER");assert.equal(finalCapture.arguments[1].getText(tree),"st.finalReadBinding","INSTRUMENT_FINAL_IDENTITY_ARM_BINDING");
+ assert.equal(finalPoll.arguments[1].getText(tree),"st.finalReadBinding","INSTRUMENT_FINAL_IDENTITY_POLL_BINDING");
+ const poll=finalPoll.parent.parent;assert(ts.isBlock(poll)&&poll.statements[0].getText(tree)==="record.finalReadDiagnostic=st.finalReadDiagnostic;"&&poll.statements[1].getStart(tree)===finalPoll.getStart(tree)&&poll.statements[2].getText(tree).startsWith("return page.evaluate"),"INSTRUMENT_FINAL_IDENTITY_POLL_BEFORE_SAMPLE");
+ return{confirmationA:span(confirmationA[0].arguments[0]),confirmationB:span(confirmationB[0].arguments[0]),sites,inputPredicate:span(observe[0].arguments[1]),acceptance:span(acceptance),evidence:span(capture[0]),release:span(release),settle:span(settle),finalCapture:span(finalCapture.expression),finalPoll:span(finalPoll.expression)};
 }
 // Q may borrow only the successful healthy path's operational bound for this exact
 // missing-locked-recheck source pair. It supplies timing, never the mutant's semantic verdict.
@@ -357,8 +423,59 @@ async function sourceOracleSelfTest(){
   try{stageOracleSelfTest(candidate);}catch(error){assert.equal(error.code,"ERR_ASSERTION","INSTRUMENT_STAGE_MUTANT_ASSERTION_"+name);red=error.message.split("\n")[0];}
   assert.equal(red,"INSTRUMENT_"+expected,"INSTRUMENT_STAGE_MUTANT_PRIMARY_"+name);stageMutants.push({name,edits,source:changed,sha256:sha(changed),redAt:red});responses.push("STAGE_MUTANT_"+name);
  }
+ const representation=await representationOracleSelfTest(kit);responses.push(...representation.responses);
+ for(const [name,old,replacement,expected] of [
+  ["FINAL_IDENTITY_CAPTURE_OMISSION","state.finalReadDiagnostic=diagnostic;state.finalReadError=error;","", "INSTRUMENT_FINAL_IDENTITY_DIAGNOSTIC_CAPTURE"],
+  ["FINAL_IDENTITY_POLL_OMISSION","throw state.finalReadError;","return;", "INSTRUMENT_FINAL_IDENTITY_DIAGNOSTIC_POLL"]
+ ]){
+  assert.equal(source.split(old).length,2,"INSTRUMENT_FINAL_IDENTITY_MUTANT_UNIQUE");const changed=source.replace(old,replacement),candidate=Function("return ("+changed+")")()();let red=null;
+  try{await representationOracleSelfTest(candidate);}catch(error){assert.equal(error.code,"ERR_ASSERTION","INSTRUMENT_FINAL_IDENTITY_MUTANT_ASSERTION");red=error.message.split("\n")[0];}
+  assert.equal(red,expected,"INSTRUMENT_FINAL_IDENTITY_MUTANT_PRIMARY");representation.controls.push({name,old,replacement,source:changed,sha256:sha(changed),redAt:red});responses.push("MUTANT_"+name);
+ }
  const calibration=calibrationSelfTest();responses.push(...calibration.responses);
- return{responses,mutants,stageMutants,stages,calibration,reader:{receiver:true,resultObject:true,bytes:true,release:true},pendingRejected:true};
+ return{responses,mutants,stageMutants,stages,representation,calibration,reader:{receiver:true,resultObject:true,bytes:true,release:true},pendingRejected:true};
+}
+async function representationOracleSelfTest(kit){
+ const responses=[],controls=[],expect=(label,value)=>{assert(value,"INSTRUMENT_"+label);responses.push(label);};
+ const listeners=new Set(),queue=[];let view={phase:"confirmed",account:"A",stakeAddress:"stakeA"};const controller={getView:()=>view,subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn);}},snapshot=()=>({view:structuredClone(view)}),emit=next=>{view=next;for(const fn of [...listeners])fn();};
+ assert.throws(()=>kit.inputOnce(null,snapshot),/INSTRUMENT_PUBLIC_INPUT_CONTROLLER_MISSING/);responses.push("CONNECTED_MISSING_CONTROLLER_REFUSED");
+ const observed=kit.inputOnce(controller,snapshot,fn=>queue.push(fn));emit(view);expect("CONNECTED_STALE_RAW_DOM_NOT_ACQUISITION",!observed.record.observed&&!observed.record.sawNull&&queue.length===0);
+ emit({...view,account:null,stakeAddress:null});emit({phase:"confirmed",account:"C",stakeAddress:"stakeC"});emit(view);
+ expect("CONNECTED_CALLBACK_RESERVED_ONCE",queue.length===1&&observed.record.observed===null&&listeners.size===0);queue.shift()();
+ const input={...observed.record,key:"synthetic-wrong-C",expected:"B",beforeRewards:[],expectedRewards:[],rewardReplies:[{value:[]}]},record={};
+ assert.throws(()=>assertPublicInput(input,record),{code:"ERR_ASSERTION",message:"PUBLIC_INPUT_CURRENT_ACCOUNT"});
+ expect("CONNECTED_WRONG_C_EVIDENCE_BEFORE_ASSERT",record.inputProgress[input.key].observed.view.account==="C"&&record.inputProgress[input.key].rewardReplies.length===1);
+ input.observed.view.account="mutated-after-capture";expect("CONNECTED_EVIDENCE_IMMUTABLE_COPY",record.inputProgress[input.key].observed.view.account==="C");observed.stop();expect("CONNECTED_INPUT_CLEANUP",listeners.size===0&&queue.length===0);
+ const valid={...structuredClone(record.inputProgress[input.key]),expected:"C"};expect("CONNECTED_STRICT_IDENTITY_SUCCESS",assertPublicInput(valid).observed.view.account==="C");
+ assert.throws(()=>assertPublicInput({...valid,expectedRewards:["wrong"]}),{code:"ERR_ASSERTION",message:"INSTRUMENT_PUBLIC_INPUT_EXACT_REWARD_REPLY"});responses.push("CONNECTED_STRICT_REWARDS_UNCHANGED");
+ const callback=kit.inputOnce(controller,()=>{throw Error("callback sentinel");},fn=>queue.push(fn));emit({...view,account:null});emit({...view,account:"B"});queue.shift()();expect("CONNECTED_CALLBACK_ERROR_RETAINED",callback.record.errors[0]==="Error: callback sentinel");callback.stop();
+ const cancelled=kit.inputOnce(controller,snapshot,fn=>queue.push(fn));emit({...view,account:null});emit({...view,account:"B"});cancelled.stop();queue.shift()();expect("CONNECTED_CLOSED_QUEUE_CANNOT_CAPTURE",cancelled.record.observed===null&&listeners.size===0);
+ const current={phase:"confirmed",message:"confirmed",stakeAddress:"stakeB",review:null,recovery:{status:"absent"}},dom={status:"confirmed",address:"stakeB",codes:["A","B"],text:"A B",review:false};
+ expect("CONNECTED_SELECTED_ADDRESS_CARRIER",kit.carrier(current,dom));expect("CONNECTED_WRONG_ADDRESS_REJECTED",!kit.carrier(current,{...dom,address:"stakeC"}));expect("CONNECTED_UNRELATED_RAW_B_REJECTED",!kit.carrier(current,{...dom,address:"stakeA",text:"B",codes:["B"]}));
+ expect("CONNECTED_TRANSACTION_A_INDEPENDENT",dom.codes.includes("A")&&current.stakeAddress==="stakeB"&&dom.address!=="A");
+ const binding={sourceAt:100,metadataId:5,document:"synthetic-document"},original=Error("INSTRUMENT_FINAL_READ_RUNTIME_ARM_MISSING"),state={finalReadDiagnostic:null,finalReadError:null};let aborts=0;
+ const result=await kit.captureFinalIdentity(state,binding,async()=>{throw original;},async()=>{aborts++;});
+ expect("FINAL_IDENTITY_DIAGNOSTIC_CAPTURE",result===null&&state.finalReadDiagnostic?.error===original.message&&aborts===1&&state.finalReadError===original);
+ let caught=null;try{kit.checkFinalDiagnostic(state,binding);}catch(error){caught=error;}expect("FINAL_IDENTITY_DIAGNOSTIC_POLL",caught===original);
+ assert.throws(()=>kit.checkFinalDiagnostic(state,{...binding,metadataId:6}),/INSTRUMENT_FINAL_READ_DIAGNOSTIC_BINDING/);responses.push("FINAL_IDENTITY_DIAGNOSTIC_BOUND");
+ const next={finalReadDiagnostic:null,finalReadError:null};expect("FINAL_IDENTITY_CASE_RESET",kit.checkFinalDiagnostic(next,binding)===undefined);const healthy={id:7};expect("FINAL_IDENTITY_HEALTHY_PASSTHROUGH",await kit.captureFinalIdentity(next,binding,async()=>healthy,async()=>{throw Error("unexpected abort");})===healthy&&next.finalReadDiagnostic===null);
+ const cleanup={};await kit.captureFinalIdentity(cleanup,binding,async()=>{throw original;},async()=>{throw Error("abort sentinel");});expect("FINAL_IDENTITY_ABORT_CLEANUP_RETAINED",cleanup.finalReadDiagnostic.abortError==="abort sentinel");
+ const source=fs.readFileSync(__filename,"utf8"),callers=connectedCallerGate(source);
+ const control=(name,span,replacement,label)=>{const changed=source.slice(0,span.start)+replacement+source.slice(span.end);assert.notEqual(changed,source,"INSTRUMENT_CONNECTED_CONTROL_APPLIED_"+name);let red=null;try{connectedCallerGate(changed);}catch(error){assert.equal(error.code,"ERR_ASSERTION","INSTRUMENT_CONNECTED_CONTROL_ASSERTION_"+name);red=error.message.split("\n")[0];}assert.equal(red,label,"INSTRUMENT_CONNECTED_CONTROL_PRIMARY_"+name);controls.push({name,...span,replacement,source:changed,sha256:sha(changed),redAt:red});responses.push("CONNECTED_CALLER_MUTANT_"+name);};
+ for(const site of callers.sites){
+  control("omit-bind-"+site.key,site.bind,"Promise.resolve()","INSTRUMENT_CONNECTED_BIND_"+site.key);
+  control("omit-arm-"+site.key,site.arm,"Promise.resolve()","INSTRUMENT_CONNECTED_CALLER_INVENTORY");
+  control("omit-input-"+site.key,site.input,"Promise.resolve()","INSTRUMENT_CONNECTED_INPUT_"+site.key);
+  control("raw-dom-"+site.key,site.projection,"page.waitForFunction(b=>document.querySelector('#delegate')?.textContent.includes(b),B)","INSTRUMENT_CONNECTED_RAW_DOM_WAITER_"+site.key);
+  const changed=source.slice(0,site.action.start)+site.action.source.replace(/,B\)$/ ,',"cf".repeat(28))')+source.slice(site.action.end);assert.notEqual(changed,source,"INSTRUMENT_CONNECTED_C_SUBSTITUTION_APPLIED");connectedCallerGate(changed);controls.push({name:"wrong-C-data-"+site.key,acceptedWiring:true,source:changed,sha256:sha(changed),expectedRuntimePrimary:"PUBLIC_INPUT_CURRENT_ACCOUNT"});responses.push("CONNECTED_C_DATA_PASSES_WIRING_"+site.key);
+ }
+ control("transaction-A-replaced-by-B",callers.confirmationA,"region.includes(B)","INSTRUMENT_CONNECTED_CONFIRMATION_A");control("connected-B-allowed-in-confirmation",callers.confirmationB,"true","INSTRUMENT_CONNECTED_CONFIRMATION_NOT_B");
+ control("desired-B-completion",callers.inputPredicate,'r=>r?.sawNull&&r.observed?.view.account===r.expected',"INSTRUMENT_CONNECTED_ANY_OBSERVED_INPUT");
+ control("omit-preassert-evidence",callers.evidence,"r","INSTRUMENT_CONNECTED_PREASSERT_EVIDENCE");
+ control("omit-runtime-evidence",callers.acceptance,"assertPublicInput(r)","INSTRUMENT_CONNECTED_INPUT_RECORD_WIRING");
+ control("omit-final-capture",callers.finalCapture,"oracleKit.otherCapture","INSTRUMENT_FINAL_IDENTITY_CAPTURE_WIRING");control("omit-final-poll",callers.finalPoll,"oracleKit.otherPoll","INSTRUMENT_FINAL_IDENTITY_POLL_WIRING");
+ const releaseThenSettle={start:callers.release.start,end:callers.settle.end,source:source.slice(callers.release.start,callers.settle.end)};control("retry-settle-before-release",releaseThenSettle,releaseThenSettle.source.replace(callers.release.source,"__RELEASE_SLOT__").replace(callers.settle.source,callers.release.source).replace("__RELEASE_SLOT__",callers.settle.source),"INSTRUMENT_CONNECTED_HELD_PREFIX_ORDER");
+ return{responses,controls,callers};
 }
 function stageOracleSelfTest(kit){
  const responses=[],controls=[],expect=(label,condition)=>{assert(condition,"INSTRUMENT_"+label);responses.push(label);},before={prepareCall:2,prepare:2,build:2},proof={clean:true,direct:true,before:{phase:"ready"},continuation:{public:true}},current={prepareCall:3,prepare:3,build:3};
@@ -483,11 +600,11 @@ function accountDomSnapshot(){
   thanks:!!card?.textContent.includes("Thank you for staking with EASY1."),text:card?.textContent??null};
 }
 async function armPublicInput(page,key,expected,expectedRewards=null){const beforeDom=await page.evaluate(accountDomSnapshot);await page.evaluate(({key,expected,expectedRewards,beforeDom})=>{
- const s=window.synthetic,c=s.publicController,beforeRewards=s.sourceOracles.rewardReplies.at(-1)?.value??[],observer=window.syntheticOracleFactory().inputOnce(c,()=>s.oracleSnapshot()),r=observer.record;
+ const s=window.synthetic,c=s.publicController;if(!c)throw Error("INSTRUMENT_PUBLIC_INPUT_CONTROLLER_MISSING");const beforeRewards=s.sourceOracles.rewardReplies.at(-1)?.value??[],observer=window.syntheticOracleFactory().inputOnce(c,()=>s.oracleSnapshot()),r=observer.record;
  Object.assign(r,{key,expected,beforeDom,beforeRewards,expectedRewards:expectedRewards??beforeRewards,rewardStart:s.sourceOracles.rewardReplies.length});s.sourceOracles.inputs[key]=r;(s.oracleCleanups??=[]).push(()=>observer.stop());
  },{key,expected,expectedRewards,beforeDom});}
-async function publicInput(page,key){const r=(await observeUntil(()=>page.evaluate(key=>{const s=window.synthetic,r=s.sourceOracles.inputs[key];return{...r,rewardReplies:s.sourceOracles.rewardReplies.slice(r.rewardStart)};},key),r=>r?.sawNull&&!!r.observed,10000,"PUBLIC_INPUT_PROGRESS_"+key)).value;
- const evidence=oracleKit.inputEvidence(r);assert.deepEqual(r.errors,[],"INSTRUMENT_PUBLIC_INPUT_CALLBACK");assert(evidence.progress,"INSTRUMENT_PUBLIC_INPUT_PROGRESS");assert(evidence.accountMatch,"PUBLIC_INPUT_CURRENT_ACCOUNT");assert(evidence.hasRewards,"INSTRUMENT_PUBLIC_INPUT_REWARD_REPLY");assert(evidence.rewardsMatch,"INSTRUMENT_PUBLIC_INPUT_EXACT_REWARD_REPLY");r.changedRewards=evidence.changedRewards;return r;}
+async function publicInput(page,key,record=null){const r=(await observeUntil(()=>page.evaluate(key=>{const s=window.synthetic,r=s.sourceOracles.inputs[key];return{...r,rewardReplies:s.sourceOracles.rewardReplies.slice(r.rewardStart)};},key),r=>r?.sawNull&&!!r.observed,10000,"PUBLIC_INPUT_PROGRESS_"+key)).value;
+ return assertPublicInput(r,record);}
 async function beginAccountStage(page,record,counts,key,domain,settledCalls){
  const beforeEntries=counts();assert.equal(beforeEntries.prepareCall,settledCalls,"INSTRUMENT_CLEAN_PRIOR_PREPARE_BASELINE_"+key);
  const beforeDom=await page.evaluate(accountDomSnapshot),id=key+":"+(record.stageOutcomes?.length??0)+":"+(record.stageBaselines?.length??0);
@@ -672,7 +789,7 @@ async function main(){
    // Route-handler page actions may race case teardown; record their failures instead of throwing.
    const routeStep=async step=>{try{await step();}catch(error){record.routeHandlerErrors.push(String(error?.message??error).split("\n")[0]);}};const s=scenario(name!=="unregistered"),golden=vectors.find(v=>v.registered===(name!=="unregistered"));
    // Status reads for the submitted ID: 404 unless the case's plan includes it; an included transaction is one coherent synthetic chain point.
-   const plan=fixture.statusPlans[name]||{notFound:null},otherPool=raw.poolBech32(chain.otherHash),st={lookups:0,inclusion:null,lastTip:null,pinned:null,cborReads:0,historyReads:0,reloaded:false,trace:[],consumed:null,rowsServed:[],holdRows:false,found:false},NOT_FOUND=Symbol("404");
+   const plan=fixture.statusPlans[name]||{notFound:null},otherPool=raw.poolBech32(chain.otherHash),st={lookups:0,inclusion:null,lastTip:null,pinned:null,cborReads:0,historyReads:0,reloaded:false,trace:[],consumed:null,rowsServed:[],holdRows:false,found:false,finalReadDiagnostic:null,finalReadError:null,finalReadBinding:null},NOT_FOUND=Symbol("404");
    // Another tab's pending record and a second operation's transaction are not on chain: their status lookups answer 404.
    const unseen=new Set([plan.otherTab&&"/txs/"+fixture.otherTabRecord.txId,plan.secondOperation&&"/txs/"+fixture.secondOperation.txId].filter(Boolean));
    const statusPath=p=>p==="/txs/"+golden.txId||p.startsWith("/txs/"+golden.txId+"/")||!!st.inclusion&&(p==="/blocks/"+st.inclusion.hash||plan.lag&&p==="/accounts/"+account+"/delegations");
@@ -996,7 +1113,7 @@ async function main(){
      if(accountCase&&st.accountFailure==="STALE"&&p==="/blocks/latest")value={...value,slot:value.slot-31,time:value.time-31,height:value.height-31,hash:id(value.slot-31)};
      assert.notEqual(value,undefined,"EXPLICIT_SOURCE_FIXTURE "+p);if(Array.isArray(value)&&u.searchParams.has("page")){const n=Number(u.searchParams.get("page"));value=value.slice((n-1)*100,n*100);}
      if(accountCase&&st.finalReadArmed&&p==="/blocks/latest"){
-      st.finalReadIdentity=await page.evaluate(body=>{const event=window.synthetic.providerEvents.at(-1),r=event?.finalRead;if(event?.path!=="/api/v0/blocks/latest"||!r?.armed)throw Error("INSTRUMENT_FINAL_READ_RUNTIME_ARM_MISSING");r.expectedBody=body;return{id:event.id,path:event.path,sourceAt:event.sourceAt,document:event.document};},JSON.stringify(value));record.finalReadIdentity=st.finalReadIdentity;st.finalReadArmed=false;
+      st.finalReadIdentity=await oracleKit.captureFinalIdentity(st,st.finalReadBinding,()=>page.evaluate(body=>{const event=window.synthetic.providerEvents.at(-1),r=event?.finalRead;if(event?.path!=="/api/v0/blocks/latest"||!r?.armed)throw Error("INSTRUMENT_FINAL_READ_RUNTIME_ARM_MISSING");r.expectedBody=body;return{id:event.id,path:event.path,sourceAt:event.sourceAt,document:event.document};},JSON.stringify(value)),()=>route.abort());record.finalReadDiagnostic=st.finalReadDiagnostic;record.finalReadIdentity=st.finalReadIdentity;st.finalReadArmed=false;if(st.finalReadIdentity===null)return;
      }
      return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(value),headers:{"access-control-allow-origin":"*"}});
     });
@@ -1210,9 +1327,9 @@ async function main(){
       else if(automatic)await switchWallet("B");else await action().click();
       const h=await held();const before=counts();let boundarySnapshot=null,finalReadRecord=null;
       if(replacement){await refresh();h.release();if(exhaust){st.accountHold={};const next=await held();
-       if(automatic){st.finalReadArmed=true;record.finalReadArm=await page.evaluate(binding=>window.syntheticOracleFactory().armFinal(window.synthetic.sourceOracles,binding),next.binding);}
+       if(automatic){st.finalReadDiagnostic=null;st.finalReadError=null;st.finalReadArmed=true;record.finalReadArm=await page.evaluate(binding=>window.syntheticOracleFactory().armFinal(window.synthetic.sourceOracles,binding),next.binding);st.finalReadBinding=record.finalReadArm;}
        if(name.endsWith("waiting")){await armPublicInput(page,"replacement-waiting-return",alternate.credential);await holdEnable();await page.evaluate(()=>dispatchEvent(new Event("focus")));await page.waitForFunction(()=>typeof window.synthetic.releaseEnable==="function");}else await refresh();next.release();
-       if(automatic){finalReadRecord=(await observeUntil(()=>page.evaluate(()=>window.synthetic.sourceOracles.finalReads.at(-1)??null),r=>r?.task,15000,"FINAL_READ_RUNTIME_CONTINUATION")).value;record.finalRead=finalReadRecord;
+       if(automatic){finalReadRecord=(await observeUntil(()=>{record.finalReadDiagnostic=st.finalReadDiagnostic;oracleKit.checkFinalDiagnostic(st,st.finalReadBinding);return page.evaluate(()=>window.synthetic.sourceOracles.finalReads.at(-1)??null);},r=>r?.task,15000,"FINAL_READ_RUNTIME_CONTINUATION")).value;record.finalRead=finalReadRecord;
         assert(finalReadRecord.armed&&st.finalReadIdentity&&st.finalReadIdentity.sourceAt===next.binding.sourceAt&&finalReadRecord.id>next.binding.id&&finalReadRecord.sourceAt===next.binding.sourceAt&&oracleKit.finalRead(finalReadRecord,st.finalReadIdentity.id),"INSTRUMENT_FINAL_READ_DONE_RELEASE_TASK_REQUEST");boundarySnapshot=finalReadRecord.view;}
       }}
       else if(deadline){await page.evaluate(()=>window.synthetic.clockDeltaMs+=35001);h.release();}
@@ -1411,10 +1528,13 @@ async function main(){
      await until(()=>record.posts.length>0,10000,"POST_OBSERVED");const postAt=record.posts[0].at;
      const B=chain.addressHex.slice(58)==="cd".repeat(28)?"ce".repeat(28):"cd".repeat(28);
      if(name==="confirm-different-wallet"){
+      await bindPublicController(page);await armPublicInput(page,"confirm-wallet-switch",B);
       await page.evaluate(b=>{window.synthetic.address=window.synthetic.address.slice(0,58)+b;},B);
       // A window focus event (browser test input) asks the wallet owner for a fresh observation of the switched account.
       await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
-      await page.waitForFunction(b=>document.querySelector('#delegate')?.textContent.includes(b),B,{timeout:15000});record.switchedCredential=B;
+      const input=await publicInput(page,"confirm-wallet-switch",record);record.switchedCredential=input.observed.view.account;
+      assert.equal(input.observed.view.stakeAddress,raw.stakeBech32(B),"CONNECTED_STAKE_ADDRESS_PROJECTION");
+      await projectAccountDom(page,record,{...input.observed,beforeDom:input.beforeDom},"confirm-wallet-switch");
      }
      // Hide the document so the wallet owner's visible-only 30 s refresh is idle; any later wallet call would come from status work.
      if(!plan.visibleRefresh)await page.evaluate(()=>{Object.defineProperty(document,"visibilityState",{configurable:true,get:()=>"hidden"});});await page.waitForTimeout(1000);
@@ -2041,9 +2161,12 @@ async function main(){
        assert.equal(await statusText(),apology,"APOLOGY_KEPT");assert(await page.getByText(fixture.cancelCopies.disconnected,{exact:true}).isVisible(),"WALLET_DISCONNECTED_LINE");
        assert.equal(await offerCount(),0,"NO_RETRY_AFTER_DISCONNECT");await afterDrop();await finish();
       }else if(name==="retry-account-change"){
+       await bindPublicController(page);await armPublicInput(page,"retry-wallet-switch",B);
        await page.evaluate(b=>{window.synthetic.address=window.synthetic.address.slice(0,58)+b;},B);
        await page.evaluate(()=>{Object.defineProperty(document,"visibilityState",{configurable:true,get:()=>"visible"});document.dispatchEvent(new Event("visibilitychange"));window.dispatchEvent(new Event("focus"));});
-       await page.waitForFunction(b=>document.querySelector('#delegate')?.textContent.includes(b),B,{timeout:15000});await page.waitForTimeout(300);record.switchedCredential=B;
+       const input=await publicInput(page,"retry-wallet-switch",record);record.switchedCredential=input.observed.view.account;
+       assert.equal(input.observed.view.stakeAddress,raw.stakeBech32(B),"CONNECTED_STAKE_ADDRESS_PROJECTION");
+       await projectAccountDom(page,record,{...input.observed,beforeDom:input.beforeDom},"retry-wallet-switch");
        assert.equal(await offerCount(),0,"NO_RETRY_AFTER_ACCOUNT_CHANGE");await afterDrop();await finish();
       }else if(name==="retry-dispose"){
        const at=watch({holds:{"epochs#1":3000}});await page.getByRole("button",{name:rc.offer,exact:true}).click();await until(()=>st.rw.held.length>0,20000,"UNBOUND_READ_HELD");
@@ -2057,10 +2180,17 @@ async function main(){
        await page.waitForFunction(()=>window.synthetic.verifyHeldAt!==undefined,{},{timeout:30000,polling:50});
        if(name==="retry-inflight-disconnect")await page.getByRole("button",{name:"Disconnect wallet"}).click();
        else if(name==="retry-inflight-cancel")await page.getByRole("button",{name:"Cancel here"}).click();
-       else{await page.evaluate(b=>{window.synthetic.address=window.synthetic.address.slice(0,58)+b;},B);
+       else{await bindPublicController(page);await armPublicInput(page,"retry-inflight-wallet-switch",B);
+        await page.evaluate(b=>{window.synthetic.address=window.synthetic.address.slice(0,58)+b;},B);
         await page.evaluate(()=>{Object.defineProperty(document,"visibilityState",{configurable:true,get:()=>"visible"});document.dispatchEvent(new Event("visibilitychange"));window.dispatchEvent(new Event("focus"));});
-        await page.waitForFunction(b=>document.querySelector('#delegate')?.textContent.includes(b),B,{timeout:15000});}
-       await page.waitForTimeout(500);record.retry.invalidatedAt=Date.now();await page.evaluate(()=>window.synthetic.releaseVerify());await page.waitForTimeout(2000);
+        const input=await publicInput(page,"retry-inflight-wallet-switch",record);record.switchedCredential=input.observed.view.account;
+        assert.equal(input.observed.view.stakeAddress,raw.stakeBech32(B),"CONNECTED_STAKE_ADDRESS_PROJECTION");
+        await projectAccountDom(page,record,{...input.observed,beforeDom:input.beforeDom},"retry-inflight-wallet-switch");
+        record.retry.acquisitionPrefix=await page.evaluate(()=>({heldAt:window.synthetic.verifyHeldAt,releasedAt:window.synthetic.verifyReleasedAt??null,releaseAvailable:typeof window.synthetic.releaseVerify==="function"}));
+        assert(record.retry.acquisitionPrefix.heldAt!==undefined&&record.retry.acquisitionPrefix.releasedAt===null&&record.retry.acquisitionPrefix.releaseAvailable,"INSTRUMENT_ACCOUNT_ACQUISITION_VERIFY_HELD");}
+       if(name!=="retry-inflight-account-change")await page.waitForTimeout(500);record.retry.invalidatedAt=Date.now();await page.evaluate(()=>window.synthetic.releaseVerify());
+       // Retained non-account sampling after release; no whole retry return or absence of later work is claimed.
+       await page.waitForTimeout(2000);
        const {v,c}=await settle(at,5000);const expect={"retry-inflight-disconnect":["stop:cancel-idle",fixture.cancelCopies.idle],"retry-inflight-cancel":["stop:cancel-idle",fixture.cancelCopies.idle],
         "retry-inflight-account-change":["stop:changed","Delegation stopped before sending. Your wallet's account, network or funds changed. Reconnect to build a new review."]}[name];
        record.retry.verify=await page.evaluate(()=>({heldAt:window.synthetic.verifyHeldAt,releasedAt:window.synthetic.verifyReleasedAt??null}));
