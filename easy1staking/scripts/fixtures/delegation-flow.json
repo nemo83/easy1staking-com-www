@@ -1,0 +1,1670 @@
+{
+  "notice": "Public valueless synthetic wallet and indexed observations. No actual provider or wallet. Existing accepted source/SDK/guard vectors are the independent golden anchors.",
+  "projectId": "SYNTHETIC_PUBLIC_INVALID_IDENTIFIER",
+  "firstCases": [
+    "registered",
+    "unregistered",
+    "cancel-approval",
+    "post-reply-deadline",
+    "post-reply-deadline-hidden",
+    "post-reply-timely-hidden"
+  ],
+  "postReplyReadDelayMs": 8000,
+  "controls": [
+    "approval-cancellation",
+    "authentic-reply-deadline",
+    "source-freshness",
+    "lease-intent",
+    "duplicate-dispatch",
+    "unknown-retention",
+    "body-binding",
+    "point-identity",
+    "account-reconciliation",
+    "poll-budget"
+  ],
+  "allCases": [
+    "registered",
+    "unregistered",
+    "cancel-approval",
+    "post-reply-deadline",
+    "post-reply-deadline-hidden",
+    "post-reply-timely-hidden",
+    "no-wallet",
+    "wrong-network",
+    "unsupported-account",
+    "provider-404",
+    "provider-error",
+    "contradictory-account",
+    "already-EASY1",
+    "cancel-review",
+    "disconnect-review",
+    "dispose-review",
+    "cloned-approval",
+    "double-approval",
+    "same-account-focus",
+    "account-change",
+    "network-change",
+    "input-change",
+    "registration-change",
+    "parameters-change",
+    "eligibility-change",
+    "partial-witness",
+    "foreign-witness",
+    "invalid-signature",
+    "storage-unavailable",
+    "storage-prepare-fail",
+    "storage-readback-fail",
+    "storage-final-loss",
+    "two-tab-lock",
+    "submit-bad-status",
+    "submit-missing-body",
+    "submit-malformed",
+    "submit-mismatch",
+    "submit-interrupted-body",
+    "submit-timeout",
+    "cancel-transmission",
+    "storage-after-transmission",
+    "presign-180",
+    "presign-179",
+    "presubmit-120",
+    "presubmit-119",
+    "final-barrier-expiry",
+    "long-consent",
+    "approved-origin",
+    "preview-origin",
+    "origin-recovery",
+    "isolated-context",
+    "cancel-postreply",
+    "disconnect-postreply",
+    "dispose-postreply",
+    "storage-final-replaced",
+    "locks-unavailable",
+    "same-account-postreply-focus",
+    "confirm-after-poll",
+    "confirm-new-inclusion",
+    "confirm-index-lag",
+    "confirm-unknown-outcome",
+    "confirm-timeout",
+    "confirm-wrong-body",
+    "confirm-same-height-fork",
+    "confirm-unreconciled-account",
+    "confirm-later-other-pool",
+    "confirm-different-wallet",
+    "status-cross-tab",
+    "status-disconnect",
+    "status-dispose",
+    "check-status-after-reload",
+    "confirm-later-fork",
+    "confirm-resumed-after-deadline",
+    "confirm-then-disconnect",
+    "confirm-then-refresh-failure",
+    "status-visible-refresh",
+    "confirm-later-hash-reuse",
+    "confirm-tip-hash-reuse",
+    "confirm-then-other-tab-pending",
+    "confirm-then-second-operation",
+    "confirm-t1-hash-reuse",
+    "confirm-later-tip-fork",
+    "connect-denied",
+    "sign-declined",
+    "insufficient-funds",
+    "pool-ineligible",
+    "confirm-then-other-tab-removed",
+    "dismiss-expired",
+    "dismiss-at-ttl",
+    "dismiss-before-expiry",
+    "dismiss-spent-by-id",
+    "dismiss-spent-elsewhere",
+    "dismiss-missing-rows",
+    "dismiss-then-already-easy1",
+    "dismiss-cancel",
+    "dismiss-without-attestation",
+    "dismiss-double-confirm",
+    "dismiss-reload",
+    "dismiss-busy",
+    "dismiss-dispose",
+    "dismiss-stale-record",
+    "dismiss-rollback-on-confirm",
+    "dismiss-confirmed-on-confirm",
+    "dismiss-seen-then-404",
+    "dismiss-poll-after-expiry",
+    "retry-same-bytes",
+    "retry-double-click",
+    "retry-busy",
+    "retry-record-changed",
+    "retry-already-easy1",
+    "retry-confirmed-first",
+    "retry-seen-pending",
+    "retry-parameters-change",
+    "retry-pool-retiring",
+    "retry-presubmit-120",
+    "retry-presubmit-119",
+    "retry-wallclock-119",
+    "retry-barrier-timeout",
+    "retry-post-timeout",
+    "retry-reload",
+    "retry-disconnect",
+    "retry-account-change",
+    "retry-dispose",
+    "retry-inflight-disconnect",
+    "retry-inflight-account-change",
+    "retry-inflight-cancel",
+    "retry-post-unknown-disconnect",
+    "retry-again-after-unknown",
+    "submit-400-bad-inputs",
+    "submit-400-not-ledger",
+    "submit-400-oversized",
+    "reported-ledger",
+    "reported-then-confirmed",
+    "reported-poll-budget",
+    "dismiss-after-report",
+    "dismiss-reported-seen-then-404",
+    "dismiss-reported-spent-by-id",
+    "retry-after-report",
+    "retry-reported-held-body",
+    "confirm-then-unrelated-storage",
+    "status-same-id-storage",
+    "confirm-then-review-other-tab",
+    "dismiss-recheck-withdraws",
+    "dismiss-cross-id",
+    "dismiss-keep-hides-retry",
+    "retry-refresh-hold",
+    "provider-malformed",
+    "dismiss-focus-keep",
+    "dismiss-focus-confirm",
+    "dismiss-focus-confirmed",
+    "public-copy",
+    "unified-entry",
+    "picker-keyboard",
+    "picker-delayed",
+    "hint-mobile",
+    "hint-desktop",
+    "hint-provider",
+    "hint-approved",
+    "hint-preview",
+    "review-navigation",
+    "pending-entry",
+    "picker-pending-storage",
+    "picker-pending-select",
+    "review-content",
+    "hint-narrow-nontouch",
+    "hint-wide-touch",
+    "stake-selected-summary",
+    "stake-zero",
+    "stake-large",
+    "stake-null",
+    "stake-malformed",
+    "stake-other",
+    "stake-easy1",
+    "stake-unavailable",
+    "account-instrument",
+    "account-quiet-recover",
+    "account-prepare-fresh",
+    "account-post-show-cancel",
+    "account-refresh-grace",
+    "account-grace-expiry",
+    "account-storage-unrelated",
+    "account-guarded-origin",
+    "account-hard-nofunds",
+    "account-hard-nofunds-funded",
+    "account-hard-ineligible",
+    "account-click-eligible",
+    "account-click-easy1",
+    "account-click-quiet",
+    "account-click-hard",
+    "account-family-TRANSPORT",
+    "account-family-AUTHORIZATION",
+    "account-family-QUOTA",
+    "account-family-NOT_FOUND",
+    "account-family-JSON",
+    "account-family-RESPONSE",
+    "account-family-LIMIT",
+    "account-summary-cancel",
+    "account-summary-disconnect",
+    "account-summary-pending",
+    "account-summary-revision",
+    "account-deliberate-cancel",
+    "account-deliberate-disconnect",
+    "account-deliberate-pending",
+    "account-deliberate-revision",
+    "account-deliberate-replace",
+    "account-deliberate-replace-exhaust",
+    "account-deliberate-deadline",
+    "account-connect-replace",
+    "account-connect-replace-exhaust",
+    "account-automatic-replace",
+    "account-automatic-replace-exhaust",
+    "account-automatic-deadline",
+    "account-automatic-cadence",
+    "account-copy-current",
+    "account-excluded-parameters",
+    "account-family-TIMEOUT",
+    "account-family-STALE",
+    "account-family-COHERENCE",
+    "account-family-INPUT",
+    "account-click-utxo",
+    "account-automatic-pending",
+    "account-automatic-status",
+    "account-automatic-dispose",
+    "account-automatic-replace-waiting",
+    "account-wallet-failure-origin",
+    "account-automatic-return-A",
+    "account-deliberate-pre-read-pending"
+  ],
+  "additionalCases": [
+    "missing-configuration"
+  ],
+  "expectedCounts": {
+    "registered": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "unregistered": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "cancel-approval": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "post-reply-deadline": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "post-reply-deadline-hidden": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "post-reply-timely-hidden": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "no-wallet": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "wrong-network": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "unsupported-account": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "provider-404": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "provider-error": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "contradictory-account": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "already-EASY1": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "cancel-review": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "disconnect-review": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "dispose-review": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "cloned-approval": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "double-approval": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "same-account-focus": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "account-change": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "network-change": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "input-change": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "registration-change": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "parameters-change": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "eligibility-change": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "partial-witness": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "foreign-witness": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "invalid-signature": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "storage-unavailable": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "storage-prepare-fail": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "storage-readback-fail": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "storage-final-loss": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "two-tab-lock": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "submit-bad-status": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "submit-missing-body": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "submit-malformed": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "submit-mismatch": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "submit-interrupted-body": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "submit-timeout": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "cancel-transmission": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "storage-after-transmission": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "presign-180": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "presign-179": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "presubmit-120": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "presubmit-119": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "final-barrier-expiry": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "long-consent": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "approved-origin": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "preview-origin": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "origin-recovery": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "isolated-context": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "cancel-postreply": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "disconnect-postreply": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "dispose-postreply": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "storage-final-replaced": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "locks-unavailable": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "same-account-postreply-focus": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "missing-configuration": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "confirm-after-poll": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "confirm-new-inclusion": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "confirm-index-lag": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "confirm-unknown-outcome": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "confirm-timeout": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "confirm-wrong-body": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "confirm-same-height-fork": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "confirm-unreconciled-account": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "confirm-later-other-pool": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "confirm-different-wallet": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "status-cross-tab": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "status-disconnect": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "status-dispose": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "check-status-after-reload": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "confirm-later-fork": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "confirm-resumed-after-deadline": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "confirm-then-disconnect": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "confirm-then-refresh-failure": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "status-visible-refresh": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "confirm-later-hash-reuse": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "confirm-tip-hash-reuse": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "confirm-then-other-tab-pending": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "confirm-then-second-operation": {
+      "submitDispatches": 2,
+      "posts": 2
+    },
+    "confirm-t1-hash-reuse": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "confirm-later-tip-fork": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "connect-denied": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "sign-declined": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "insufficient-funds": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "pool-ineligible": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "confirm-then-other-tab-removed": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "dismiss-expired": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "dismiss-at-ttl": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "dismiss-before-expiry": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "dismiss-spent-by-id": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "dismiss-spent-elsewhere": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "dismiss-missing-rows": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "dismiss-then-already-easy1": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "dismiss-cancel": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "dismiss-without-attestation": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "dismiss-double-confirm": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "dismiss-reload": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "dismiss-busy": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "dismiss-dispose": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "dismiss-stale-record": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "dismiss-rollback-on-confirm": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "dismiss-confirmed-on-confirm": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "dismiss-seen-then-404": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "dismiss-poll-after-expiry": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "retry-same-bytes": {
+      "submitDispatches": 2,
+      "posts": 2
+    },
+    "retry-double-click": {
+      "submitDispatches": 2,
+      "posts": 2
+    },
+    "retry-busy": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "retry-record-changed": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "retry-already-easy1": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "retry-confirmed-first": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "retry-seen-pending": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "retry-parameters-change": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "retry-pool-retiring": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "retry-presubmit-120": {
+      "submitDispatches": 2,
+      "posts": 2
+    },
+    "retry-presubmit-119": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "retry-wallclock-119": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "retry-barrier-timeout": {
+      "submitDispatches": 2,
+      "posts": 2
+    },
+    "retry-post-timeout": {
+      "submitDispatches": 2,
+      "posts": 2
+    },
+    "retry-reload": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "retry-disconnect": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "retry-account-change": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "retry-dispose": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "retry-inflight-disconnect": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "retry-inflight-account-change": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "retry-inflight-cancel": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "retry-post-unknown-disconnect": {
+      "submitDispatches": 2,
+      "posts": 2
+    },
+    "retry-again-after-unknown": {
+      "submitDispatches": 3,
+      "posts": 3
+    },
+    "submit-400-bad-inputs": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "submit-400-not-ledger": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "submit-400-oversized": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "reported-ledger": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "reported-then-confirmed": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "reported-poll-budget": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "dismiss-after-report": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "dismiss-reported-seen-then-404": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "dismiss-reported-spent-by-id": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "retry-after-report": {
+      "submitDispatches": 2,
+      "posts": 2
+    },
+    "retry-reported-held-body": {
+      "submitDispatches": 2,
+      "posts": 2
+    },
+    "confirm-then-unrelated-storage": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "status-same-id-storage": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "confirm-then-review-other-tab": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "dismiss-recheck-withdraws": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "dismiss-cross-id": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "dismiss-keep-hides-retry": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "retry-refresh-hold": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "provider-malformed": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "dismiss-focus-keep": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "dismiss-focus-confirm": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "dismiss-focus-confirmed": {
+      "submitDispatches": 1,
+      "posts": 1
+    },
+    "public-copy": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "unified-entry": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "picker-keyboard": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "picker-delayed": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "hint-mobile": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "hint-desktop": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "hint-provider": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "hint-approved": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "hint-preview": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "review-navigation": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "pending-entry": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "picker-pending-storage": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "picker-pending-select": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "review-content": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "hint-narrow-nontouch": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "hint-wide-touch": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "stake-selected-summary": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "stake-zero": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "stake-large": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "stake-null": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "stake-malformed": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "stake-other": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "stake-easy1": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "stake-unavailable": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-instrument": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-quiet-recover": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-prepare-fresh": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-post-show-cancel": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-refresh-grace": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-grace-expiry": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-storage-unrelated": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-guarded-origin": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-hard-nofunds": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-hard-nofunds-funded": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-hard-ineligible": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-click-eligible": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-click-easy1": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-click-quiet": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-click-hard": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-family-TRANSPORT": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-family-AUTHORIZATION": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-family-QUOTA": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-family-NOT_FOUND": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-family-JSON": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-family-RESPONSE": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-family-LIMIT": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-summary-cancel": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-summary-disconnect": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-summary-pending": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-summary-revision": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-deliberate-cancel": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-deliberate-disconnect": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-deliberate-pending": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-deliberate-revision": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-deliberate-replace": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-deliberate-replace-exhaust": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-deliberate-deadline": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-connect-replace": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-connect-replace-exhaust": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-automatic-replace": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-automatic-replace-exhaust": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-automatic-deadline": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-automatic-cadence": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-copy-current": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-excluded-parameters": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-family-TIMEOUT": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-family-STALE": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-family-COHERENCE": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-family-INPUT": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-click-utxo": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-automatic-pending": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-automatic-status": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-automatic-dispose": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-automatic-replace-waiting": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-wallet-failure-origin": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-automatic-return-A": {
+      "submitDispatches": 0,
+      "posts": 0
+    },
+    "account-deliberate-pre-read-pending": {
+      "submitDispatches": 0,
+      "posts": 0
+    }
+  },
+  "statusPlans": {
+    "confirm-after-poll": {
+      "notFound": 2
+    },
+    "confirm-new-inclusion": {
+      "notFound": 0,
+      "above": true
+    },
+    "confirm-index-lag": {
+      "notFound": 0,
+      "lag": true
+    },
+    "confirm-unknown-outcome": {
+      "notFound": 1
+    },
+    "confirm-timeout": {
+      "notFound": null
+    },
+    "confirm-wrong-body": {
+      "notFound": 0,
+      "wrongBody": true
+    },
+    "confirm-same-height-fork": {
+      "notFound": 0,
+      "fork": true
+    },
+    "confirm-unreconciled-account": {
+      "notFound": 0,
+      "unreconciled": true
+    },
+    "confirm-later-other-pool": {
+      "notFound": 0,
+      "laterOther": true
+    },
+    "confirm-different-wallet": {
+      "notFound": 2
+    },
+    "status-cross-tab": {
+      "notFound": null
+    },
+    "status-disconnect": {
+      "notFound": 1,
+      "disconnectOnFound": true
+    },
+    "status-dispose": {
+      "notFound": 1,
+      "disposeOnFound": true
+    },
+    "check-status-after-reload": {
+      "notFound": 0
+    },
+    "confirm-later-fork": {
+      "notFound": 0,
+      "laterFork": true
+    },
+    "confirm-resumed-after-deadline": {
+      "notFound": null,
+      "resumed": true
+    },
+    "confirm-then-disconnect": {
+      "notFound": 0
+    },
+    "confirm-then-refresh-failure": {
+      "notFound": 0
+    },
+    "status-visible-refresh": {
+      "notFound": 1,
+      "visibleRefresh": true
+    },
+    "confirm-later-hash-reuse": {
+      "notFound": 0,
+      "laterHashReuse": true
+    },
+    "confirm-tip-hash-reuse": {
+      "notFound": 0,
+      "tipHashReuse": true
+    },
+    "confirm-then-other-tab-pending": {
+      "notFound": 0,
+      "otherTab": true
+    },
+    "confirm-then-second-operation": {
+      "notFound": 0,
+      "laterOther": true,
+      "secondOperation": true
+    },
+    "confirm-t1-hash-reuse": {
+      "notFound": 0,
+      "t1HashReuse": true
+    },
+    "confirm-later-tip-fork": {
+      "notFound": 0,
+      "laterTipFork": true
+    },
+    "confirm-then-other-tab-removed": {
+      "notFound": 0,
+      "otherTab": true
+    },
+    "dismiss-expired": {
+      "notFound": null
+    },
+    "dismiss-at-ttl": {
+      "notFound": null
+    },
+    "dismiss-before-expiry": {
+      "notFound": null
+    },
+    "dismiss-spent-by-id": {
+      "notFound": null
+    },
+    "dismiss-spent-elsewhere": {
+      "notFound": null
+    },
+    "dismiss-missing-rows": {
+      "notFound": null
+    },
+    "dismiss-then-already-easy1": {
+      "notFound": null
+    },
+    "dismiss-cancel": {
+      "notFound": null
+    },
+    "dismiss-without-attestation": {
+      "notFound": null
+    },
+    "dismiss-double-confirm": {
+      "notFound": null
+    },
+    "dismiss-reload": {
+      "notFound": null
+    },
+    "dismiss-busy": {
+      "notFound": null
+    },
+    "dismiss-dispose": {
+      "notFound": null
+    },
+    "dismiss-stale-record": {
+      "notFound": null
+    },
+    "dismiss-rollback-on-confirm": {
+      "notFound": null
+    },
+    "dismiss-confirmed-on-confirm": {
+      "notFound": null
+    },
+    "dismiss-seen-then-404": {
+      "notFound": null
+    },
+    "dismiss-poll-after-expiry": {
+      "notFound": null
+    },
+    "retry-same-bytes": {
+      "notFound": null
+    },
+    "retry-double-click": {
+      "notFound": null
+    },
+    "retry-busy": {
+      "notFound": null
+    },
+    "retry-record-changed": {
+      "notFound": null
+    },
+    "retry-already-easy1": {
+      "notFound": null
+    },
+    "retry-confirmed-first": {
+      "notFound": 0
+    },
+    "retry-seen-pending": {
+      "notFound": 0,
+      "lag": true
+    },
+    "retry-parameters-change": {
+      "notFound": null
+    },
+    "retry-pool-retiring": {
+      "notFound": null
+    },
+    "retry-presubmit-120": {
+      "notFound": null
+    },
+    "retry-presubmit-119": {
+      "notFound": null
+    },
+    "retry-wallclock-119": {
+      "notFound": null
+    },
+    "retry-barrier-timeout": {
+      "notFound": null
+    },
+    "retry-post-timeout": {
+      "notFound": null
+    },
+    "retry-reload": {
+      "notFound": null
+    },
+    "retry-disconnect": {
+      "notFound": null
+    },
+    "retry-account-change": {
+      "notFound": null
+    },
+    "retry-dispose": {
+      "notFound": null
+    },
+    "retry-inflight-disconnect": {
+      "notFound": null
+    },
+    "retry-inflight-account-change": {
+      "notFound": null
+    },
+    "retry-inflight-cancel": {
+      "notFound": null
+    },
+    "retry-post-unknown-disconnect": {
+      "notFound": null
+    },
+    "retry-again-after-unknown": {
+      "notFound": null
+    },
+    "reported-ledger": {
+      "notFound": null
+    },
+    "reported-then-confirmed": {
+      "notFound": 0
+    },
+    "reported-poll-budget": {
+      "notFound": null
+    },
+    "dismiss-after-report": {
+      "notFound": null
+    },
+    "dismiss-reported-seen-then-404": {
+      "notFound": null
+    },
+    "dismiss-reported-spent-by-id": {
+      "notFound": null
+    },
+    "retry-after-report": {
+      "notFound": null
+    },
+    "retry-reported-held-body": {
+      "notFound": null
+    },
+    "confirm-then-unrelated-storage": {
+      "notFound": 0
+    },
+    "status-same-id-storage": {
+      "notFound": null
+    },
+    "confirm-then-review-other-tab": {
+      "notFound": 0,
+      "laterOther": true,
+      "secondOperation": true
+    },
+    "dismiss-recheck-withdraws": {
+      "notFound": null
+    },
+    "dismiss-cross-id": {
+      "notFound": null,
+      "otherTab": true
+    },
+    "dismiss-keep-hides-retry": {
+      "notFound": null
+    },
+    "retry-refresh-hold": {
+      "notFound": null
+    },
+    "dismiss-focus-keep": {
+      "notFound": null
+    },
+    "dismiss-focus-confirm": {
+      "notFound": null
+    },
+    "dismiss-focus-confirmed": {
+      "notFound": null
+    }
+  },
+  "otherTabRecord": {
+    "schemaVersion": 1,
+    "networkId": 1,
+    "poolId": "pool1yr0cv3dtmhcfgqa6yetvmf769ngk89e6tepecmjrmjl2jzcw2lm",
+    "txId": "b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0",
+    "invalidHereafterSlot": "201836088",
+    "inputRefs": [
+      "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1#0"
+    ],
+    "createdAt": 1793404800000,
+    "stage": "submitted"
+  },
+  "secondOperation": {
+    "notice": "The accepted registered stake-builder vector with only its TTL bytes (body key 3) changed for a construction tip 300 slots after the original: 031a0c07c638 -> 031a0c07c764. Same input, fee, change and certificate; the runner recomputes this substitution and the BLAKE2b ID.",
+    "constructionSlot": "201835788",
+    "ttl": "201836388",
+    "bodyHex": "a600d90102818258203333333333333333333333333333333333333333333333333333333333333333000181825839015ae193abe694a607531e20f85d8358ade9a474a4f45ac4e15e962da1e8a8dd8db193fb3f0c2c1df5cb94620cd86be43e4e05539fc678b1b51a05f33d77021a0002a389031a0c07c76404d901028183028200581ce8a8dd8db193fb3f0c2c1df5cb94620cd86be43e4e05539fc678b1b5581c20df8645abddf09403ba2656cda7da2cd163973a5e439c6e43dcbea90f01",
+    "txId": "479f961830a0142b38bb266b4c2eeb1ab8d316b478115addcc50f87a433ea3c3"
+  },
+  "connectRefusals": {
+    "wrong-network": {
+      "text": "This wallet account cannot be used here. Switch the wallet to Cardano mainnet and choose an ordinary key-based account, then connect again.",
+      "reason": "wallet:UNSUPPORTED"
+    },
+    "unsupported-account": {
+      "text": "This wallet account cannot be used here. Switch the wallet to Cardano mainnet and choose an ordinary key-based account, then connect again.",
+      "reason": "wallet:UNSUPPORTED"
+    },
+    "provider-404": {
+      "text": "Not available",
+      "reason": "source:NOT_FOUND"
+    },
+    "provider-error": {
+      "text": "Not available",
+      "reason": "source:TRANSPORT"
+    },
+    "contradictory-account": {
+      "text": "Not available",
+      "reason": "source:COHERENCE"
+    },
+    "already-EASY1": {
+      "text": "This account already delegates to EASY1. No transaction is needed.",
+      "reason": null
+    },
+    "missing-configuration": {
+      "text": "This page's chain data service is not set up correctly, so delegation is unavailable here. Use your wallet directly.",
+      "reason": "source:CONFIGURATION"
+    },
+    "connect-denied": {
+      "text": "The wallet did not allow the connection or refused a request. Approve the request in your wallet, then connect again.",
+      "reason": "wallet:REFUSED"
+    },
+    "pool-ineligible": {
+      "text": "EASY1 cannot accept new delegations right now: the pool is retiring, retired or not yet active. Nothing was built. Check back later.",
+      "reason": "source:INELIGIBLE"
+    },
+    "provider-malformed": {
+      "text": "Not available",
+      "reason": "source:RESPONSE"
+    }
+  },
+  "stopCopies": {
+    "post-reply-deadline": {
+      "text": "Delegation stopped before sending. The review expired before the transaction could be sent. Reconnect to build a new review.",
+      "reason": "stop:expired"
+    },
+    "post-reply-deadline-hidden": {
+      "text": "Delegation stopped before sending. The review expired before the transaction could be sent. Reconnect to build a new review.",
+      "reason": "stop:expired"
+    },
+    "presubmit-119": {
+      "text": "Delegation stopped before sending. The review expired before the transaction could be sent. Reconnect to build a new review.",
+      "reason": "guard:VALIDITY"
+    },
+    "final-barrier-expiry": {
+      "text": "Delegation stopped before sending. The review expired before the transaction could be sent. Reconnect to build a new review.",
+      "reason": "stop:expired"
+    },
+    "presign-179": {
+      "text": "Delegation stopped before sending. The review expired before the transaction could be sent. Reconnect to build a new review.",
+      "reason": "guard:VALIDITY"
+    },
+    "account-change": {
+      "text": "Delegation stopped before sending. Your wallet's account, network or funds changed. Reconnect to build a new review.",
+      "reason": "stop:changed"
+    },
+    "partial-witness": {
+      "text": "Delegation stopped before sending. The wallet's signature did not match the reviewed transaction. Reconnect to build a new review.",
+      "reason": "guard:WITNESS"
+    },
+    "sign-declined": {
+      "text": "Delegation stopped before sending. You declined the signature in your wallet. Reconnect to build a new review.",
+      "reason": "signature:DECLINED"
+    },
+    "insufficient-funds": {
+      "text": "Delegation stopped before sending. This wallet does not have enough ADA for the fee, any registration deposit and the minimum change. Add ADA, then reconnect.",
+      "reason": "build:INSUFFICIENT_FUNDS"
+    }
+  },
+  "cancelCopies": {
+    "open": "Cancelled here. Any open wallet request may still finish; its late reply cannot submit.",
+    "idle": "Cancelled here. Nothing was sent.",
+    "disconnected": "Wallet disconnected."
+  },
+  "dismissalCopy": {
+    "disclosure": "Dismiss clears the pending record in this browser. Save the transaction ID for later checks. The transaction may already have confirmed, or it may confirm later after a rollback. A new delegation requires your approval and may incur another fee and a registration deposit.",
+    "spentElsewhere": "One of its inputs was spent by a different transaction, so it can no longer be included on the chain as observed.",
+    "attestationLabel": "Type \"I checked this ID\" to confirm that you checked this exact transaction ID in your wallet or a chain explorer.",
+    "attestationPhrase": "I checked this ID",
+    "offer": "Dismiss this record",
+    "confirm": "Confirm dismissal",
+    "keep": "Keep the record",
+    "region": "Dismiss pending record",
+    "dismissedRegion": "Dismissed record",
+    "dismissedCaption": "Transaction ID \u2014 dismissed by you",
+    "priorNotice": "A prior operation is unresolved in this browser. Keep its ID. This page can check its status and, after it expires, let you dismiss it once you have checked the ID yourself. Only the tab that signed it can send the same transaction again, until that tab reloads or its wallet disconnects or changes."
+  },
+  "retryCopy": {
+    "offer": "Send the same signed transaction again",
+    "note": "This sends the exact transaction you already approved, with the same ID, once more. Your wallet is not asked to sign again and nothing new is built.",
+    "checking": "Checking this transaction's status and fresh account, input and pool information before sending it again.",
+    "sending": "Sending the same signed transaction again. Submission does not mean confirmation.",
+    "easy1": "This account now delegates to EASY1, but this transaction was not confirmed when checked. Nothing was sent again. Keep the ID and check its status, or check it in your wallet or a chain explorer.",
+    "expired": "Too little validity remains to send this signed transaction again. Nothing was sent again. Keep the ID and check its status, or check it in your wallet or a chain explorer.",
+    "stopped": "The signed transaction was not sent again: a check failed or information changed. Keep the ID and check its status, or check it in your wallet or a chain explorer.",
+    "unresolved": "This transaction's status is not settled, so it was not sent again. Check its status again later, or check it in your wallet or a chain explorer."
+  },
+  "submitCopy": {
+    "reported": "Blockfrost reported a validation error for this transaction. That does not prove it was not sent or included. Keep the ID and check its status here; once it expires and the check allows it, you can choose to dismiss it.",
+    "reportedCaption": "validation error reported"
+  },
+  "reportReplies": {
+    "ledger": "{\"status_code\":400,\"error\":\"Bad Request\",\"message\":\"ConwayApplyTxError [ConwayUtxowFailure (UtxoFailure (FeeTooSmallUTxO (Mismatch (RelGTEQ) {supplied: Coin 150000, expected: Coin 170000}) SYNTHETIC_PRIVATE_CANARY))]\"}",
+    "badInputs": "{\"status_code\":400,\"error\":\"Bad Request\",\"message\":\"ConwayApplyTxError [ConwayUtxowFailure (UtxoFailure (BadInputsUTxO (fromList []) SYNTHETIC_PRIVATE_CANARY))]\"}",
+    "notLedger": "{\"status_code\":400,\"error\":\"Bad Request\",\"message\":\"Backend did not understand your request. SYNTHETIC_PRIVATE_CANARY\"}"
+  },
+  "insufficientFundsLovelace": "500000",
+  "publicCopy": {
+    "title": "EASY1 stake pool | EASY1",
+    "description": "EASY1 stake pool facts with their observation time, and stake-only delegation to EASY1 from your Cardano wallet. Your voting delegation stays unchanged.",
+    "eyebrow": "Stake-only delegation",
+    "recovery": "Recovery is saved only in this browser while its storage is retained. Browser coordination cannot prevent actions in other apps, origins or devices.",
+    "stale": [
+      "staged",
+      "public activation",
+      "information preview",
+      "release checks",
+      "on mobile, open this exact page",
+      "do not share connections or recovery state",
+      "recovery is saved only in this browser"
+    ]
+  },
+  "statusTexts": [
+    "An earlier chain-data response reported this transaction, but verification is still unresolved. Nothing was cleared. Check again later, or check it in your wallet or a chain explorer.",
+    "Another delegation from this browser is pending. Keep its transaction ID and check its status.",
+    "Another delegation operation is active in this browser.",
+    "Approve this stake-only transaction in your wallet. Your voting delegation stays unchanged.",
+    "Blockfrost reported a validation error for this transaction. That does not prove it was not sent or included. Keep the ID and check its status here; once it expires and the check allows it, you can choose to dismiss it.",
+    "Browser coordination or the operation is unavailable. Check any prior operation from its originating browser.",
+    "Cancelled here. Any open wallet request may still finish; its late reply cannot submit.",
+    "Cancelled here. Nothing was sent.",
+    "Chain data is unavailable right now. Try again in a few minutes, or use your wallet directly.",
+    "Checking current account, inputs and EASY1 eligibility.",
+    "Checking fresh information and building the exact stake-only review.",
+    "Checking this transaction's status and fresh account, input and pool information before sending it again.",
+    "Choose a wallet to connect.",
+    "Confirm the connection in your chosen wallet.",
+    "Current account and EASY1 eligibility checked. Build a stake-only review when ready.",
+    "Current chain information could not be verified. Use your wallet directly or reconnect later.",
+    "Delegation stopped before sending. Chain data became unavailable. Try again in a few minutes.",
+    "Delegation stopped before sending. EASY1 cannot accept new delegations right now. Check back later.",
+    "Delegation stopped before sending. Information changed or a safety check failed. Reconnect to build a new review.",
+    "Delegation stopped before sending. The chain data service's answer could not be checked. Reconnect in a few minutes to build a new review. If this keeps happening, use your wallet directly.",
+    "Delegation stopped before sending. The fee was higher than this page allows. Reconnect to build a new review.",
+    "Delegation stopped before sending. The review expired before the transaction could be sent. Reconnect to build a new review.",
+    "Delegation stopped before sending. The transaction could not be built or checked safely. Reconnect to build a new review, or use your wallet directly.",
+    "Delegation stopped before sending. The wallet could not sign this transaction. Reconnect to build a new review, or use your wallet directly.",
+    "Delegation stopped before sending. The wallet's signature did not match the reviewed transaction. Reconnect to build a new review.",
+    "Delegation stopped before sending. This page's chain data service is not set up correctly. Use your wallet directly.",
+    "Delegation stopped before sending. This wallet does not have enough ADA for the fee, any registration deposit and the minimum change. Add ADA, then reconnect.",
+    "Delegation stopped before sending. You declined the signature in your wallet. Reconnect to build a new review.",
+    "Delegation stopped before sending. Your wallet's account, network or funds changed. Reconnect to build a new review.",
+    "EASY1 cannot accept new delegations right now: the pool is retiring, retired or not yet active. Nothing was built. Check back later.",
+    "Preparing wallet controls\u2026",
+    "Review the account, EASY1 target, exact fee, separate deposit and expiry before approving.",
+    "Sending the reviewed transaction once. Submission does not mean confirmation.",
+    "Sending the same signed transaction again. Submission does not mean confirmation.",
+    "Sorry, we couldn't confirm your delegation yet. Confirmation usually takes about 20 seconds but can take longer. Please check again here in a few minutes, or check later in your wallet.",
+    "Submission outcome is unknown. Keep the transaction ID and check in this browser.",
+    "Submission outcome is unknown. Keep this transaction ID and check from this browser.",
+    "Submission outcome is unknown. Keep this transaction ID; do not build or send another delegation.",
+    "Submitted to Blockfrost. Chain confirmation is still pending. Keep the ID for independent checking.",
+    "The chain data service's answer could not be checked, so nothing was built. Connect again in a few minutes. If this keeps happening, use your wallet directly.",
+    "The record was kept in this browser. To dismiss it, check status again, or check the ID in your wallet or a chain explorer.",
+    "The selected wallet is not available in this browser. Open this page in your wallet's browser or enable its extension, then choose it again.",
+    "The signed transaction was not sent again: a check failed or information changed. Keep the ID and check its status, or check it in your wallet or a chain explorer.",
+    "The wallet changed or became unavailable. Reconnect to assess again.",
+    "The wallet changed while connecting. Connect again.",
+    "The wallet did not allow the connection or refused a request. Approve the request in your wallet, then connect again.",
+    "The wallet did not answer in time. Unlock it, then connect again.",
+    "The wallet or current chain information could not be verified. Only mainnet key accounts are supported.",
+    "This account already delegates to EASY1. No transaction is needed.",
+    "This account now delegates to EASY1, but this transaction was not confirmed when checked. Nothing was sent again. Keep the ID and check its status, or check it in your wallet or a chain explorer.",
+    "This operation's saved status changed in another tab of this browser. Keep the transaction ID and check it in your wallet or a chain explorer.",
+    "This page's chain data service is not set up correctly, so delegation is unavailable here. Use your wallet directly.",
+    "This transaction has expired and was not found on chain when checked. That does not prove it was never included. After you check its ID in your wallet or a chain explorer, you can dismiss this record.",
+    "This transaction was not found, but one of its inputs is recorded as spent by this same transaction ID, so it may be on chain. Nothing was cleared. Check it in your wallet or a chain explorer.",
+    "This transaction's status is not settled, so it was not sent again. Check its status again later, or check it in your wallet or a chain explorer.",
+    "This wallet account cannot be used here. Switch the wallet to Cardano mainnet and choose an ordinary key-based account, then connect again.",
+    "This wallet has no ADA available for a delegation. Add ADA to this account, then connect again.",
+    "Too little validity remains to send this signed transaction again. Nothing was sent again. Keep the ID and check its status, or check it in your wallet or a chain explorer.",
+    "Verifying signatures and fresh account, input and pool observations before sending.",
+    "We found this transaction but couldn't verify it consistently. Nothing was cleared. Check again later, or check it in your wallet or a chain explorer.",
+    "You dismissed this record after checking the transaction ID yourself. This page did not confirm it. Keep the ID; a new delegation needs a new review and your approval.",
+    "Not available",
+    "Checking staking details\u2026",
+    "Waiting for current wallet details."
+  ],
+  "confirmedPattern": "^Your delegation transaction was confirmed on chain in block \\d+ \\(\\d+ confirmations?\\)\\.$"
+}
