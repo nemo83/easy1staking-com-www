@@ -9,7 +9,7 @@ const { createRequire } = require('node:module');
 const root = path.resolve(__dirname, '..');
 const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
 const failures = [];
-const targets = { next: '15.5.28', '@next/env': '15.5.28', sharp: '0.35.5' };
+const targets = { next: '15.5.29', '@next/env': '15.5.29', sharp: '0.35.5' };
 const stable = version => /^\d+\.\d+\.\d+$/.test(version || '');
 function atLeast(version, minimum) {
   if (!stable(version)) return false;

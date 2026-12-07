@@ -22,7 +22,7 @@
     "@mui/x-data-grid": "^7.23.2",
     "@noble/hashes": "2.2.0",
     "net": "^1.0.2",
-    "next": "15.5.28",
+    "next": "15.5.29",
     "react": "^18",
     "react-dom": "^18",
     "react-hot-toast": "^2.4.1",
@@ -40,7 +40,7 @@
     "@types/sockjs-client": "^1.5.4",
     "@types/stompjs": "^2.3.9",
     "eslint": "9.39.5",
-    "eslint-config-next": "15.5.28",
+    "eslint-config-next": "15.5.29",
     "postcss": "8.5.23",
     "tailwindcss": "^3.4.14",
     "typescript": "^5"
@@ -49,7 +49,9 @@
     "postcss": "$postcss",
     "brace-expansion@1": "1.1.21",
     "sucrase": "3.35.1",
-    "minimatch@9": "11.0.3",
-    "effect": "3.21.2"
+    "minimatch@9": "11.0.10",
+    "effect": "3.22.6",
+    "websocket-driver": "0.8.3",
+    "cross-spawn": "7.1.2"
   }
 }

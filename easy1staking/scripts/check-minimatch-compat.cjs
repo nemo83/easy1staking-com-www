@@ -54,15 +54,18 @@ for (const [location, entry] of Object.entries(lock.packages || {})) {
     match = exported;
   } else {
     modernCopies++;
-    assert.equal(entry.version, '11.0.3', `${location}: reviewed modern version`);
+    assert.equal(entry.version, '11.0.10', `${location}: reviewed modern version`);
     assert.equal(typeof exported, 'object', `${location}: modern namespace API`);
     assert.equal(typeof exported.minimatch, 'function');
     match = exported.minimatch;
     // Small repeated globstar/parent segments exercise the shipped growth cap.
     const pattern = Array(8).fill('**/../a/b').join('/') + '/*.ts';
     assert(pattern.length < 256);
-    const limited = new exported.Minimatch(pattern, { optimizationLevel: 2, braceExpandMax: 8 });
-    assert(limited.globParts.length > 0 && limited.globParts.length <= 8, `${location}: bounded level-2 pattern growth`);
+    // 11.0.10 refuses runaway level-2 growth with a RangeError instead of truncating; either outcome is bounded.
+    let limited = null;
+    try { limited = new exported.Minimatch(pattern, { optimizationLevel: 2, braceExpandMax: 8 }); }
+    catch (error) { assert(error instanceof RangeError && /too many patterns/.test(error.message), `${location}: bounded level-2 refusal`); }
+    if (limited) assert(limited.globParts.length > 0 && limited.globParts.length <= 8, `${location}: bounded level-2 pattern growth`);
     assert.deepEqual(exported.braceExpand('{1..100}/file.ts', { braceExpandMax: 8 }), Array.from({ length: 8 }, (_, i) => `${i + 1}/file.ts`));
     assertions += 2;
   }

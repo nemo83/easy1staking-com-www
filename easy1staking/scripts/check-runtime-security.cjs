@@ -13,7 +13,7 @@ const baselines = {
   nanoid: '3.3.18',
   postcss: '8.5.23',
   'source-map-js': '1.2.2',
-  'websocket-driver': '0.7.5',
+  'websocket-driver': '0.8.3',
   yaml: '1.10.3',
 };
 // Evolution 0.5.14 no longer depends on the Effect platform, Undici's only parent. Absence is reviewed; a returning copy must be patched.

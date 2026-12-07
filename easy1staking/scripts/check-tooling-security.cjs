@@ -16,7 +16,7 @@ const baselines = {
   eslint: { 9: '9.39.5' },
   flatted: { 3: '3.4.2' },
   'js-yaml': { 4: '4.3.2' },
-  minimatch: { 3: '3.1.5', 11: '11.0.3' },
+  minimatch: { 3: '3.1.5', 11: '11.0.10' },
   picomatch: { 2: '2.3.2', 4: '4.0.4' },
   'postcss-selector-parser': { 6: '6.1.5' },
   sucrase: { 3: '3.35.1' },
