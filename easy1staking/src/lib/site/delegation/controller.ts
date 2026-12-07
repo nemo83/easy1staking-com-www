@@ -374,7 +374,7 @@ export function createDelegationController(projectId: string) {
     const active = (operation?.attempted ? operation.txId : null) ?? prior.txId ?? txId;
     const origin = window.location.origin;
     const browse = coordinationReady && !disposed && phase === "disconnected" && !operation && state.walletId === null && prior.status === "absent" &&
-      (origin === "https://easy1staking.com" || origin === "https://preview.easy1staking.com");
+      (origin === "https://easy1staking.com" || origin === "https://www.easy1staking.com" || origin === "https://preview.easy1staking.com");
     const personal = presentation(), assessed = matches(summary, personal) ? summary : null;
     return Object.freeze({ phase, message, walletId: state.walletId, account: state.observation?.binding.stakeKeyHash ?? null,
       stakeAddress: personal ? stakeBech32(personal.credential) : null, stakeBalance: assessed?.stakeBalance ?? null,

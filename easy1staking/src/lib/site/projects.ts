@@ -32,7 +32,7 @@ export const operations: Project[] = [
     role: "Stake Pool Operator · since Oct 2020",
     name: "easy1 Stake Pool",
     description:
-      "Reliable Cardano stake pool. 4,000+ blocks produced, 1,100+ delegators, 200K ADA pledged, 0% margin. Operated by a builder.",
+      "Reliable Cardano stake pool. 4,000+ blocks produced, 1,100+ delegators, 200K ADA pledged. Operated by a builder.",
     href: "#delegate",
     badges: [
       { label: "Flagship", tone: "flag" },
