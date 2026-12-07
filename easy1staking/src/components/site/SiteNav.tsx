@@ -4,8 +4,9 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { showWriting } from "@/lib/site/editorial";
 
-const links = [{ href: "/#projects", label: "Projects" }, { href: "/pool", label: "Pool" }, { href: "/about", label: "About" }, { href: "/blog", label: "Blog" }];
+const links = [{ href: "/#projects", label: "Projects" }, { href: "/pool", label: "Pool" }, { href: "/about", label: "About" }, ...(showWriting ? [{ href: "/blog", label: "Blog" }] : [])];
 
 export function SiteNav() {
   const pathname = usePathname();

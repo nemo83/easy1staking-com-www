@@ -67,6 +67,9 @@ export const editorialProjects: readonly EditorialProject[] = [
   },
 ];
 
+/** Writing/blog is hidden until the first article is published. Flip to true to show it again. */
+export const showWriting = false;
+
 export type UpcomingArticle = {
   title: string;
   category: string;

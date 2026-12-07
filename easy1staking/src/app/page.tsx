@@ -4,7 +4,7 @@ import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import { GiovanniPortrait, ProjectCard, UpcomingArticleGrid } from "@/components/site/EditorialSections";
-import { editorialProjects } from "@/lib/site/editorial";
+import { editorialProjects, showWriting } from "@/lib/site/editorial";
 
 export const metadata: Metadata = { alternates: { canonical: "/" } };
 
@@ -40,6 +40,6 @@ export default async function Home() {
     <section className="story wrap section" aria-labelledby="story-title">
       <GiovanniPortrait /><div className="story-copy"><div className="eyebrow">03 / The person behind EASY1</div><h2 id="story-title">It started with a pool.<br /><em>I kept building.</em></h2><p>I started EASY1 as a staking platform. Then came the bots, payment automation and smart contracts. I also started Cardano Dev Skills and handed it over to the Cardano Foundation. Some projects I run; others I share with the wider ecosystem.</p><Link className="text-link" href="/about">The story behind EASY1 <span aria-hidden="true">↗</span></Link><div className="signature">Giovanni <span>Cardano developer &amp; stake pool operator</span></div></div>
     </section>
-    <section className="writing wrap section" aria-labelledby="writing-title"><div className="section-heading"><div><div className="eyebrow">04 / Notes from building</div><h2 id="writing-title">Things worth<br /><em>writing down.</em></h2></div><p>The story, the code,<br />and what I learned along the way.</p></div><UpcomingArticleGrid /></section>
+    {showWriting && <section className="writing wrap section" aria-labelledby="writing-title"><div className="section-heading"><div><div className="eyebrow">04 / Notes from building</div><h2 id="writing-title">Things worth<br /><em>writing down.</em></h2></div><p>The story, the code,<br />and what I learned along the way.</p></div><UpcomingArticleGrid /></section>}
   </main>;
 }
